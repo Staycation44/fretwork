@@ -6,6 +6,8 @@ A pack is a songs.dta plus loose per-song .mid files, e.g. an Onyx "DIY" folder 
     <pack>/config/gen/songs.dta                 ARK unpacked with arkexpander, songs.dtb converted with dtab
     <pack>/songs/<shortname>/<shortname>.mid
 Extracted Rock Band packs (<pack>/songs/songs.dta) have the same shape and load the same way
+Extracted PS3 PKGs with .mid.edat charts also follow this format
+
 Entries marked (validate_ignore ...) - GH2's tutorial lessons - aren't songs and are skipped
 
 One songs.dta holds many songs, so song_path for each is f"{songs.dta path}::{shortname}" (same idea as rb3con)
@@ -14,6 +16,10 @@ A song that fails inside a pack is logged on its own, the rest of the pack still
 MIDI LOOKUP: midi_file paths are relative to the pack root, which isn't always the DTA's own folder
 (GH2 keeps songs.dta in config/) so each path is tried against the DTA's folder and then its parents
 Fallback is the song block's (name ...) path + .mid, then the first .mid in songs/<shortname>/
+
+PS3 (.mid.edat): every .mid path is also tried as .mid.edat, .mid preferred when both exist
+An unencrypted .mid.edat is a plain MIDI file / An encrypted one (NPD header) can't be read and fails that chart
+follows YARG's lead, thanks to Supersonicboss1 for getting this started!
 
 CO-OP: GH2 entries may carry a (song_coop ...) block pointing at a separate co-op MIDI
 That chart becomes its own song entry, so no chart from either file is ever dropped:
@@ -60,6 +66,12 @@ LOCALE_AUTHORS_REL = 'ui/eng/locale_authors.dta'
 LOCALE_AUTHORS_NAME = 'locale_authors.dta'
 LOCALE_AUTHOR_SUFFIX = '_author'
 
+# PS3 chart files: <name>.mid.edat, a plain MIDI unless encrypted (NPD header)
+EDAT_SUFFIX = '.edat'
+MIDI_SUFFIXES = ('.mid', '.mid' + EDAT_SUFFIX)
+EDAT_MAGIC = b'NPD'
+COOP_SUFFIX = '_coop'
+
 
 class DtaPackError(ValueError):
     """Raised for a song whose chart can't be located or read."""
@@ -82,7 +94,23 @@ def _candidate_roots(dta_path):
     return roots
 
 
-# (song ...) / (song_coop ...) block -> resolved .mid Path or None
+# a .mid path
+def _midi_candidates(rel):
+    return [rel, rel + EDAT_SUFFIX] if rel.lower().endswith('.mid') else [rel]
+
+# file name without .mid / .mid.edat
+def _midi_stem(path):
+    name = path.name.lower()
+    for suffix in sorted(MIDI_SUFFIXES, key=len, reverse=True):
+        if name.endswith(suffix):
+            return name[:-len(suffix)]
+    return name
+
+# .mid before .mid.edat, then by name
+def _midi_sort_key(path):
+    return (path.name.lower().endswith(EDAT_SUFFIX), path.name.lower())
+
+# (song ...) / (song_coop ...) block -> resolved .mid / .mid.edat Path or None
 def _resolve_block_midi(roots, block):
     rels = []
     midi_file = dta.find_text(block, 'midi_file')
@@ -93,20 +121,21 @@ def _resolve_block_midi(roots, block):
         rels.append(name + '.mid')
     for root in roots:
         for rel in rels:
-            found = library_walk.find_ci(root, rel)
-            if found is not None:
-                return found
+            for candidate in _midi_candidates(rel):
+                found = library_walk.find_ci(root, candidate)
+                if found is not None:
+                    return found
     return None
 
-
-# last resort for the main chart: first non-co-op .mid in songs/<shortname>/
+# last resort for the main chart
 def _fallback_midi(roots, song_id):
     for root in roots:
         folder = library_walk.find_ci(root, f"songs/{song_id}", want_dir=True)
         if folder is None:
             continue
-        mids = sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == '.mid')
-        main = [p for p in mids if not p.stem.lower().endswith('_coop')]
+        mids = sorted((p for p in folder.iterdir() if p.is_file() and p.name.lower().endswith(MIDI_SUFFIXES)),
+                      key=_midi_sort_key)
+        main = [p for p in mids if not _midi_stem(p).endswith(COOP_SUFFIX)]
         if main:
             return main[0]
     return None
@@ -173,8 +202,11 @@ def _song_meta(song_entry, song_path, locale_author=None):
 
 
 def _read_stream(midi_path, song_path):
-    return mid_parser.mid_notes_from_bytes(
-        midi_path.read_bytes(), song_path, warn_label=f"{song_path}!{midi_path.name}")
+    data = midi_path.read_bytes()
+    if data[:len(EDAT_MAGIC)] == EDAT_MAGIC:
+        raise DtaPackError(f"{song_path}: {midi_path.name} is an encrypted EDAT (NPD header) - "
+                           f"only unencrypted .mid.edat files can be read")
+    return mid_parser.mid_notes_from_bytes(data, song_path, warn_label=f"{song_path}!{midi_path.name}")
 
 
 # co-op MIDI by game role: its PART GUITAR is the co-op lead unless the file has a real PART GUITAR COOP
@@ -192,7 +224,7 @@ def _coop_variant(song_entry, roots, song_path, main_meta, main_midi):
         return None
     coop_midi = _resolve_block_midi(roots, coop_block)
     if coop_midi is None:
-        raise DtaPackError(f"{song_path}: song_coop block present but its .mid wasn't found")
+        raise DtaPackError(f"{song_path}: song_coop block present but its .mid / .mid.edat wasn't found")
     if coop_midi.resolve() == main_midi.resolve():
         return None
 
@@ -221,7 +253,7 @@ def dta_song(dta_path, song_id, song_entry, locale_author=None):
     song_block = dta.find(song_entry, 'song') or []
     main_midi = _resolve_block_midi(roots, song_block) or _fallback_midi(roots, song_id)
     if main_midi is None:
-        raise DtaPackError(f"{song_path}: no .mid found for this song (checked midi_file, song name, songs/{song_id}/)")
+        raise DtaPackError(f"{song_path}: no .mid or .mid.edat found for this song (checked midi_file, song name, songs/{song_id}/)")
 
     note_stream = _read_stream(main_midi, song_path)
     note_stream['source_format'] = SOURCE_FORMAT
