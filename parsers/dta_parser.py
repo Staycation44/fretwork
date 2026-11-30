@@ -19,7 +19,7 @@ Fallback is the song block's (name ...) path + .mid, then the first .mid in song
 
 PS3 (.mid.edat): every .mid path is also tried as .mid.edat, .mid preferred when both exist
 An unencrypted .mid.edat is a plain MIDI file / An encrypted one (NPD header) can't be read and fails that chart
-follows YARG's lead
+follows YARG's lead, thanks to Supersonicboss1 for getting this started!
 
 CO-OP: GH2 entries may carry a (song_coop ...) block pointing at a separate co-op MIDI
 That chart becomes its own song entry, so no chart from either file is ever dropped:
