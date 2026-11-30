@@ -44,6 +44,8 @@ NON_CON_EXTS = frozenset({
     '.sng', '.yargsong', '.zip', '.rar', '.7z', '.exe', '.dll',
     # unpacked GH2 ARKs files
     '.dtb', '.hdr', '.ark', '.vgs', '.voc', '.milo_ps2', '.bmp_ps2', '.png_ps2', '.fac', '.icn', '.ipu', '.dtx',
+    # extracted PS3 packs (PKG contents)
+    '.edat', '.milo_ps3', '.png_ps3',
 })
 
 class Rb3ConError(ValueError):
