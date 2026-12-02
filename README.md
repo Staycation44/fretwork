@@ -31,17 +31,21 @@ Optionally, applies calculated difficulty to `song.ini` files for use in-game, o
 
 ## 1. Setting up Config
 
-Before running anything, open `config.py` and check these values:
+If you have a standard install and are running just your libraries as set in CH or YARG you should no longer need to set a file path.
+
+You may need to make some changes if you have a portable install
 
 | Setting | What it does | Example |
 |---|---|---|
-| `SEARCH_PATH` | Sets the folder to cache/analyze | `r"C:\Users\[user]\Documents\Clone Hero\Songs"` |
-| `HEADER` | A short name for the library, becomes the prefix on every output file | `"Library"` |
+| `LIBRARY_PATH` | Your song library: a folder, a list of folders, or the folders the games use | `r"C:\Users\[user]\Documents\Clone Hero\Songs"` or `"games"` (default, no issues if you only play one or the other) |
+| `HEADER` | A short name for the library, becomes the prefix on every output file | `"Library"` (default) |
+| `MORE_LIBRARIES` | Optional: more libraries set as {"header": "path",} | `{"Pack2026": r"C:\Downloads\Pack 2026"}` |
+| `CH_PORTABLE_PATH` / `YARG_DATA_PATH` | Only for `"games"` / `"ch"` / `"yarg"`, for portable installs | `None` (default) |
 | `DIFF_WRITE_MODE` | Change from None to allow Analyze to write/restore your `song.ini` files | `"CalcTier"` |
 
-`SEARCH_PATH` - this tool has only been tested on windows devices, but should work on Mac/Linux with OS-correct file paths.
+This tool has only been tested on windows devices, but should work on Mac/Linux with OS-correct file paths.
 
-`HEADER` is how Build defines a cache of song data, and how Analyze & Render search that cache. If you keep multiple libraries, give each one its own `HEADER`.
+`HEADER` is how Build defines a cache of song data, and how Analyze & Render search that cache. If you keep multiple libraries, add them to `MORE_LIBRARIES` and pick them with `--header`.
 
 All outputs are named: `{header}_{kind}_{timestamp}.{ext}`
 
@@ -51,9 +55,9 @@ ex. `Library_cache_08052026-0330.pkl`, `Library_metrics_08052026-0330.xlsx`.
 
 ## 2. Building a cache
 
-`build.py` walks `SEARCH_PATH`, finds every `song.ini`, `notes.chart`, and `notes.mid` (`.sng`, `rb3con`, and extracted `ARKs`, `cons`, `pkgs` also supported), reads them, and writes one cache file containing every song's note timing and metadata. A CSV containing per instrument original difficulties is also saved.
+`build.py` walks the library's song folders, finds every `song.ini`, `notes.chart`, and `notes.mid` (now supports `.sng`, `rb3con`, and `dta` formats like extracted `ARK`, `con`, & `pkg`), reads them, and writes one cache file containing every song's note timing and metadata. A CSV containing per instrument original difficulties is also saved.
 
-By default this will run on the `SEARCH_PATH` & `HEADER` set in the config.
+By default this will run on the `LIBRARY_PATH` & `HEADER` set in the config.
 
 **Outputs in `/caches` folder:**
 
@@ -62,8 +66,8 @@ By default this will run on the `SEARCH_PATH` & `HEADER` set in the config.
 - `{header}_BackupData.csv`: A backup that stores all difficulties that were found at the time of building
 
 **Optional arguments:**
-- `--search-path`: scan a different folder than the one in `config.py`
-- `--header`: name this run something other than `config.header`
+- `--header NAME [NAME ...]`: build other libraries (`HEADER` or names in `MORE_LIBRARIES`)
+- `--path PATH [PATH ...] --header NAME`: build a one-off library that isn't in `config.py` (folders, or `games` / `ch` / `yarg`)
 
 ---
 
@@ -93,8 +97,8 @@ In the metrics spreadsheet / render header, you'll see D translated two ways:
 
 **Optional arguments:**
 
-- `--header`: analyze a different library's most recent cache
-- `--cache`: point at a specific cache file, instead of most recent for the header (a bare filename is looked up in `caches/`)
+- `--header NAME [NAME ...]`: analyze other libraries' most recent caches, one spreadsheet each (no rebuild). Any header with a cache works; one without a cache is skipped with a note
+- `--cache`: point at a specific cache file, instead of most recent for the header
 - `--diff-mode`: `CalcTier`, `RemapDiff`, `Restore`, or `None` (not case sensitive)
   - `CalcTier`/`RemapDiff` writes selected value into every song's own `diff_*` tag, per instrument
   - `Restore` returns every instrument's `diff_*` values back to its `{header}_BackupData.csv` original, throws errors for songs moved/deleted
@@ -106,6 +110,8 @@ In the metrics spreadsheet / render header, you'll see D translated two ways:
 - `Restore` always restores every instrument and ignores overrides
 - An unknown mode or instrument key stops Analyze before anything runs
 
+**`song.ini` writes run on one library:** with more than one `--header`, any write mode stops Analyze before it starts
+
 **Note: After updating `song.ini` data, you MUST SCAN SONGS for the new metadata to work.**
 
 ---
@@ -116,7 +122,7 @@ In the metrics spreadsheet / render header, you'll see D translated two ways:
 
 `render.py` draws one PNG graph of difficulty over time for a specific song/instrument/level combo, using its retrieval code.
 
-**Make sure the header in config matches the spreadsheet/library you are rendering from.**
+**Make sure the header in config matches the spreadsheet/library you are rendering from!**
 
 You can render several at once, any mix of instruments and levels:
 
@@ -147,11 +153,11 @@ One PNG per code, named `{code}_{Artist} - {Song}.png`, showing:
 - **Syllables** - Sung notes + Talkies per second
 - **Percussion** - Percussion hit density per second (only rendered if present)
   
-Graphs are available in light or dark mode depending on the config.
+Graphs are available in light or dark mode depending on `functions/render_config.py`.
 
 **Optional arguments:**
-- `--header` / `--cache`: pick which library/cache to pull from
-- `--out-dir`: where to save the PNGs (defaults to `render_dir` in `config.py`)
+- `--header NAME [NAME ...]` / `--cache`: pick which library/cache to pull from
+- `--out-dir`: where to save the PNGs (defaults to `RENDER_DIR` in `config.py`)
 
 ---
 

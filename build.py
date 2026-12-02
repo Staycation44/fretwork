@@ -1,9 +1,12 @@
 """
 BUILD - longest part of the process - builds a library cache for analysis/visualization
 
-Parses every song under config's search_path,
+Parses every song in a library's song folders (config.py: LIBRARY_PATH / MORE_LIBRARIES, or --path),
 joins them by file path, and writes one consolidated timestamped cache
 Every recognized instrument is extracted from each song's chart/mid file at every level (EMHX)
+
+A library's songs come from a folder, a list of folders, or the folders the games list:
+    "games" = CH + YARG, "ch" = Clone Hero only, "yarg" = YARG only (nightly + release)
 
 Additionally backs up every song's original diff_* values w/ instrument columns to {header}_BackupData.csv
 Existing backup rows are never overwritten - only their blank cells get filled from the current song.ini
@@ -17,23 +20,29 @@ The library is walked once:
 The walk follows symlinked/junctioned folders, each real folder visited once (see library_walk),
 and matches song.ini / notes.* names case-insensitively on every platform
 
+DUPLICATES: the same chart in more than one place is parsed and cached once - see functions/duplicates.py
+
 folders with a chart/mid but no song.ini plus unsupported .yargsong files are counted in the report
 
 Run this once or whenever your song library changes significantly
 
     python build.py
-    python build.py --search-path "M:/Rhythm Game Songs" --header FullTest
+    python build.py --header Pack2026
+    python build.py --header Library Pack2026
+    python build.py --path "M:/Rhythm Game Songs" --header FullTest
+    python build.py --path games --header Games
 
 midi preferred if both chart & mid exist per game convetions, chart is a fallback for unparseable midi
 """
 
 import argparse
 import csv
+import hashlib
 import os
 import pathlib
 
 import config
-from functions import cache as cache_mod, ini_updater, instruments, library_walk, timestamp
+from functions import cache as cache_mod, duplicates, ini_updater, instruments, libraries, library_walk, timestamp
 from parsers import chart_parser, dta_parser, ini_parser, mid_parser, rb3con_parser, sng_parser
 
 # The ini columns that survive to the metrics spreadsheet, aside from per-instrument Difficulty
@@ -52,12 +61,17 @@ UNSUPPORTED_EXTS = ('.yargsong',)
 
 
 # One walk of the library: file lists for the parsers + counts for the terminal report
-def scan_library(search_path):
+# 'found_at' maps each song folder / container file, resolved, to the path the walk found it at
+def scan_library(roots):
     ini_files, chart_files, mid_files, sng_files, rb3con_files, dta_files = [], [], [], [], [], []
     unsupported = {ext: 0 for ext in UNSUPPORTED_EXTS}
     ini_dirs, note_dirs = set(), set()
+    found_at = {}
 
-    for dirpath, _dirnames, filenames in library_walk.walk_library(search_path):
+    def found(path):
+        found_at.setdefault(str(pathlib.Path(path).resolve()), str(path))
+
+    for dirpath, _dirnames, filenames in library_walk.walk_library(roots):
         for name in filenames:
             key = name.lower()
             if key == _INI_NAME:
@@ -72,18 +86,25 @@ def scan_library(search_path):
             elif dta_parser.is_dta_pack_filename(name):
                 # one songs.dta per pack, its .mid files are found from the dta entries
                 dta_files.append(pathlib.Path(dirpath, name))
+                found(dta_files[-1])
             elif rb3con_parser.is_rb3con_filename(name):
                 # name fast path - no file read needed
                 rb3con_files.append(pathlib.Path(dirpath, name))
+                found(rb3con_files[-1])
             else:
                 ext = os.path.splitext(name)[1].lower()
                 if ext in SNG_EXTS:
                     sng_files.append(pathlib.Path(dirpath, name))
+                    found(sng_files[-1])
                 elif ext in unsupported:
                     unsupported[ext] += 1
                 elif rb3con_parser.sniff_rb3con(os.path.join(dirpath, name), ext):
                     # rb3con without a recognizable suffix, matched by STFS magic
                     rb3con_files.append(pathlib.Path(dirpath, name))
+                    found(rb3con_files[-1])
+
+    for dirpath in ini_dirs | note_dirs:
+        found(dirpath)
 
     return {
         'ini': ini_files,
@@ -94,7 +115,30 @@ def scan_library(search_path):
         'dta': dta_files,
         'no_ini_folders': len(note_dirs - ini_dirs),
         'unsupported': unsupported,
+        'found_at': found_at,
     }
+
+
+# song_path -> the path the walk found it at (a container song: its container file's)
+def found_at_for(scan, song_path):
+    return scan['found_at'].get(str(song_path).split('::', 1)[0], str(song_path))
+
+
+# MD5 + 'sha1:'-prefixed SHA-1 of every notes file
+def notes_checksums(scan, errors=None):
+    checksums = {}
+    for kind in ('mid', 'chart'):
+        for notes_file in scan[kind]:
+            folder = str(pathlib.Path(notes_file).parent.resolve())
+            try:
+                data = pathlib.Path(notes_file).read_bytes()
+            except OSError as exc:
+                if errors is not None:
+                    errors.append((str(notes_file), 'ChecksumError', str(exc) or repr(exc)))
+                continue
+            checksums.setdefault(folder, {})[f'notes.{kind}'] = hashlib.md5(data).hexdigest()
+            checksums[folder][f'sha1:notes.{kind}'] = hashlib.sha1(data).hexdigest()
+    return checksums
 
 
 # parse mid & chart files into per-instrument note streams keyed to song folder path
@@ -131,17 +175,78 @@ def build_note_index(scan, errors):
     return note_index
 
 
-def build_cache(search_path=None, header=None, out_dir=None):
-    search_path = search_path or config.SEARCH_PATH
-    header = timestamp.validate_header(header or config.HEADER)
+# -----------
+# duplicates
+# -----------
 
-    if not pathlib.Path(search_path).is_dir():
-        raise ValueError(
-            f"Search path not found: {search_path} - check SEARCH_PATH in config.py or pass --search-path"
-        )
+# one copy record for the kept song's 'copies'
+def _copy_record(scan, path, checksums):
+    return {'path': path, 'found_at': found_at_for(scan, path), 'kind': duplicates.kind_of(path),
+            'checksums': dict(checksums or {})}
+
+
+# pass 1 - loose song folders
+def skip_duplicate_folders(scan, ini_rows, errors):
+    checksums = notes_checksums(scan, errors)
+    files_by_folder = {}
+    for notes_file in scan['mid'] + scan['chart']:
+        files_by_folder.setdefault(str(pathlib.Path(notes_file).parent.resolve()), []).append(notes_file)
+
+    candidates = []
+    for folder, files in files_by_folder.items():
+        if folder not in ini_rows:
+            continue  # no song.ini: not a song
+        notes = duplicates.game_notes_file(files)
+        sha1 = checksums.get(folder, {}).get(duplicates.sha1_key(pathlib.PurePath(str(notes)).name)) if notes else ""
+        candidates.append(duplicates.Candidate(folder, sha1 or "", "folder"))
+
+    groups = duplicates.group(candidates)
+    dropped = duplicates.skipped(groups)
+    copies = {kept: [_copy_record(scan, other, checksums.get(other)) for other in others]
+              for kept, others in groups.items()}
+
+    def keep(notes_file):
+        return str(pathlib.Path(notes_file).parent.resolve()) not in dropped
+
+    scan['mid'] = [f for f in scan['mid'] if keep(f)]
+    scan['chart'] = [f for f in scan['chart'] if keep(f)]
+    return {folder: sums for folder, sums in checksums.items() if folder not in dropped}, copies
+
+
+# the SHA-1 of the notes file a parsed song was read from
+def song_key(song):
+    checksums = song.get('checksums') or {}
+    name = 'notes.chart' if song.get('source_format') == 'chart' else 'notes.mid'
+    return checksums.get(duplicates.sha1_key(name), "")
+
+
+# pass 2 - every parsed song
+def skip_duplicate_songs(scan, songs, copies):
+    candidates = [duplicates.Candidate(path, song_key(song), duplicates.kind_of(path)) for path, song in songs.items()]
+    groups = duplicates.group(candidates)
+    for kept, others in groups.items():
+        for other in others:
+            song = songs.pop(other)
+            copies.setdefault(kept, []).append(_copy_record(scan, other, song.get('checksums')))
+            copies[kept].extend(copies.pop(other, []))
+    return len(duplicates.skipped(groups))
+
+
+# ------
+# build
+# ------
+
+def build_cache(roots, header=None, source=None, out_dir=None, notes=()):
+    roots = library_walk.library_roots(roots)
+    header = timestamp.validate_header(header or config.HEADER)
+    source = source if source is not None else [str(r) for r in roots]
 
     errors = []
 
+    print(f"\nHeader: {header}")
+    print(f"Songs from: {libraries.source_label(source)}")
+    for note in notes:
+        print(f"  {note}")
     print(f"\nBuilding {header} cache")
 
     # a backup CSV with an unrecognised header is refused now, not after the parse
@@ -149,11 +254,16 @@ def build_cache(search_path=None, header=None, out_dir=None):
     ini_updater.migrate_backup_header(backup_csv)
     new_backup = not backup_csv.exists()
 
-    scan = scan_library(search_path)
+    scan = scan_library(roots)
 
     # parse song.ini files into metadata rows keyed to song folder path
+    # every song.ini is read
     ini_rows = ini_parser.ini_loop(scan['ini'], errors)
     folder_ini_count = len(ini_rows)
+
+    # duplicates, pass 1: folders holding the same notes file as another are dropped before parsing
+    folder_checksums, copies = skip_duplicate_folders(scan, ini_rows, errors)
+    dropped_folders = sum(len(c) for c in copies.values())
 
     # parse .sng / rb3con / songs.dta containers into metadata rows + note streams keyed to song folder path
     sng_ini_rows, sng_note_streams = sng_parser.sng_loop(
@@ -169,10 +279,8 @@ def build_cache(search_path=None, header=None, out_dir=None):
     ini_rows.update(dta_ini_rows)
 
     if not ini_rows:
-        raise ValueError(
-            f"No parseable song files found under {search_path} - check "
-            f"SEARCH_PATH in config.py or pass --search-path"
-        )
+        raise libraries.LibrarySkip(f"No parseable song files found in {libraries.source_label(source)}",
+                                    "no parseable song files found")
 
     note_index = build_note_index(scan, errors)
     note_index.update(sng_note_streams)
@@ -180,54 +288,50 @@ def build_cache(search_path=None, header=None, out_dir=None):
     note_index.update(dta_note_streams)
 
     songs = {}
-    instrument_counts = {
-        key: {level: 0 for level in instruments.LEVEL_KEYS}
-        for key in instruments.INSTRUMENT_KEYS
-    }
-
     for song_path, ini_row in ini_rows.items():
         stream = note_index.get(song_path)
         if stream is None:
-            continue  # ini exists but no parseable chart or mid
-
-        # every parser only returns levels with notes, and raises on a file with no usable instrument
-        song_instruments = stream['instruments']
-        for instrument_key, levels in song_instruments.items():
-            for level_key in levels:
-                instrument_counts[instrument_key][level_key] += 1
+            continue  # ini exists but no parseable chart or mid (or a duplicate folder, dropped above)
 
         songs[song_path] = {
             'song_path': song_path,
             'meta': {k: ini_row[k] for k in META_KEYS} | {'Difficulty': ini_row['Difficulty']},
             'source_format': stream['source_format'],
-            'instruments': song_instruments,
+            'instruments': stream['instruments'],
             # drum roll lanes
             'roll_spans': stream.get('roll_spans', {}),
+            'checksums': stream.get('checksums') or folder_checksums.get(song_path, {}),
+            'found_at': found_at_for(scan, song_path),
         }
+
+    # duplicates, pass 2: every parsed song, containers included
+    dropped_songs = skip_duplicate_songs(scan, songs, copies)
+    for song_path, song in songs.items():
+        song['copies'] = copies.get(song_path, [])
+
+    # every parser only returns levels with notes, and raises on a file with no usable instrument
+    instrument_counts = {
+        key: {level: 0 for level in instruments.LEVEL_KEYS}
+        for key in instruments.INSTRUMENT_KEYS
+    }
+    for song in songs.values():
+        for instrument_key, levels in song['instruments'].items():
+            for level_key in levels:
+                instrument_counts[instrument_key][level_key] += 1
+
+    # every song.ini this backup covers: the kept songs and their copies that have one
+    backed_paths = list(songs) + [copy['path'] for song in songs.values() for copy in song['copies']
+                                  if copy['kind'] == 'folder' and copy['path'] in ini_rows]
 
     # first backup under this header - warn if another header already backs these songs up,
     # since any values Analyze wrote under that header would be captured here as originals
     if new_backup:
-        for other_header, count in ini_updater.other_header_overlap(header, songs).items():
+        for other_header, count in ini_updater.other_header_overlap(header, backed_paths).items():
             print(f"\nWarning: {count} of these songs are already backed up under header '{other_header}'. "
                   f"If Analyze has written difficulties to them, this new '{header}' backup holds the "
                   f"written values, not the originals - Restore from '{other_header}' first.")
 
-    backed_up, backup_filled = ini_updater.backup_data(
-        (
-            (
-                song_path,
-                {
-                    instrument_key: value
-                    for instrument_key, value in ini_rows[song_path]["Difficulty"].items()
-                    # 'band' backup for restores
-                    if instrument_key in songs[song_path]['instruments'] or instrument_key == 'band'
-                },
-            )
-            for song_path in songs
-        ),
-        header,
-    )
+    backed_up, backup_filled = ini_updater.backup_data(_backup_pairs(songs, ini_rows), header)
 
     # codes assigned per (song, instrument, level) present
     triples = [
@@ -244,7 +348,9 @@ def build_cache(search_path=None, header=None, out_dir=None):
     built = {
         'header': header,
         'generated_at': timestamp.timestamp(),
-        'search_path': str(search_path),
+        'search_paths': [str(r) for r in roots],
+        'library_source': libraries.source_label(source),
+        'library_games': libraries.source_games(source),
         'codes': {code: song_path for (song_path, _instrument_key, _level_key), code in triple_codes.items()},
         'songs': songs,
     }
@@ -266,6 +372,7 @@ def build_cache(search_path=None, header=None, out_dir=None):
     for ext, count in scan['unsupported'].items():
         if count:
             print(f"    {ext + ' (unsupported)':<22}{count}")
+    print(f"    Duplicates skipped    {dropped_folders + dropped_songs}")
     print(f"    Errors                {len(errors)}")
     print(f"    Diffs backed up       {backed_up}")
     if backup_filled:
@@ -289,16 +396,54 @@ def build_cache(search_path=None, header=None, out_dir=None):
     return built
 
 
+# (song_path, {instrument: song.ini value}) for every song and every copy with a song.ini
+# a copy backs up its own song.ini values for the kept song's instruments ('band' for restores)
+def _backup_pairs(songs, ini_rows):
+    for song_path, song in songs.items():
+        wanted = set(song['instruments']) | {'band'}
+        yield song_path, {k: v for k, v in ini_rows[song_path]["Difficulty"].items() if k in wanted}
+        for copy in song['copies']:
+            row = ini_rows.get(copy['path']) if copy['kind'] == 'folder' else None
+            if row is not None:
+                yield copy['path'], {k: v for k, v in row["Difficulty"].items() if k in wanted}
+
+
+# one library: its source -> song folders -> cache
+def build_library(header, cli_paths=None, out_dir=None):
+    source = libraries.source_for(header, cli_paths)
+    setting = "--path" if cli_paths else libraries.setting_name(header)
+    try:
+        roots, notes = libraries.resolve(source, setting)
+    except libraries.LibrarySkip as exc:
+        print(f"\nHeader: {header}")
+        print(f"Songs from: {libraries.source_label(source)}")
+        for note in exc.notes:
+            print(f"  {note}")
+        raise
+    return build_cache(roots, header, source, out_dir=out_dir, notes=notes)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build a notestream cache from a song library.")
-    parser.add_argument('--search-path', default=None, help="library folder to scan (default: config.SEARCH_PATH)")
-    parser.add_argument('--header', default=None, help="run identifier for output filenames (default: config.HEADER)")
+    parser.add_argument('--header', nargs='+', default=None, metavar='NAME',
+                        help="the library (or libraries) to build: HEADER or names in MORE_LIBRARIES "
+                             "(default: config.HEADER)")
+    parser.add_argument('--path', nargs='+', default=None, metavar='PATH',
+                        help="build a one-off library from these folders (or games / ch / yarg) - needs one --header")
     args = parser.parse_args()
 
     try:
-        build_cache(args.search_path, args.header)
+        libraries.check_config()
+        if args.path and not args.header:
+            raise libraries.LibraryError("--path needs --header to name the library")
+        if args.path and len(args.header) > 1:
+            raise libraries.LibraryError("--path builds one library - give one --header")
+        headers = libraries.headers_from(args.header)
+        skipped = libraries.run_each(headers, lambda header: build_library(header, args.path))
     except ValueError as exc:
         raise SystemExit(f"\n{exc}\n")
+    if skipped:
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':

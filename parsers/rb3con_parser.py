@@ -15,12 +15,15 @@ each song folder under /songs/ is matched to its own entry in songs.dta by its i
 song_path for each is f"{container path}::{song_id}" since there's no per-song file to key against
 A song that fails inside a multi-song pack is logged on its own, the rest should still load
 
+Each song carries the MD5 + SHA-1 of its .mid (midi_checksums, also used by dta_parser)
+
 DIFFICULTY: DTA rank values -> 0-6 tiers live in parsers/dta.py (RANK_DIFF_MAPS, shared with dta_parser)
 
 this module does no note-level work itself, just hands data to the parsers
 RB3's core-instrument MIDI track names match what mid_parser expects unchanged
 """
 
+import hashlib
 import os
 import pathlib
 import struct
@@ -242,6 +245,11 @@ class _Stfs:
 # Song-level parsing
 # --------------------
 
+# MD5 + 'sha1:'-prefixed SHA-1 of a song's midi (the SHA-1 is the duplicate key)
+def midi_checksums(mid_bytes):
+    return {'notes.mid': hashlib.md5(mid_bytes).hexdigest(), 'sha1:notes.mid': hashlib.sha1(mid_bytes).hexdigest()}
+
+
 def _rb3con_song(stfs, song_id, song_entry, folder_path):
     song_path = f"{stfs.path}::{song_id}"
 
@@ -256,6 +264,7 @@ def _rb3con_song(stfs, song_id, song_entry, folder_path):
 
     mid_bytes = stfs.read_file(mid_entry)
     note_stream = mid_parser.mid_notes_from_bytes(mid_bytes, song_path, warn_label=f"{song_path}!{mid_entry.name}")
+    note_stream['checksums'] = midi_checksums(mid_bytes)
     return meta_row, note_stream
 
 

@@ -8,10 +8,14 @@ pairs cache and spreadsheet together
 
     python analyze.py
     python analyze.py --header FullTest
+    python analyze.py --header Library Pack2026      (one spreadsheet per library, from existing caches)
     python analyze.py --cache FullTest_cache_08052026-0330.pkl
     python analyze.py --diff-mode CalcTier
     python analyze.py --diff-mode Restore
     python analyze.py --diff-mode None        (writes nothing this run, DIFF_WRITE_OVERRIDES included)
+
+Several libraries: each header's latest cache, one after another - a header with no cache is skipped with a note
+song.ini reqrites can only be run on one library
 
 Output is a single .xlsx spreadsheet, one tab per instrument group that has data in the cache
 (EMHX levels share the same tab as a filterable 'Level' column - see xlsx_format.py - not
@@ -24,6 +28,7 @@ Run with DIFF_WRITE_MODE options to write calculated difficulty to song.inis or 
     - overrides apply on top of DIFF_WRITE_MODE, including when it's None (only the overridden instruments write)
     - Restore always restores every instrument - overrides are ignored (and 'Restore' isn't a valid override)
     - song.inis are written last, after the spreadsheet is saved, and only where the backup holds the original
+    - every copy of a song (the same chart in another folder, see build.py) is written with it
     - unchanged values aren't rewritten
     - .sng/rb3con/songs.dta pack songs are not rewritten, so diff writeback is skipped for these (reported as 'skipped (container)')
 
@@ -34,6 +39,7 @@ EMHX / RemapDiff & CalcTier anchor to expert, since only 1 diff value per instru
 D remains calculated per level - every instrument with an Expert anchor can be written, whatever XLSX_LEVELS shows
 """
 import argparse
+import datetime
 import pathlib
 import time
 
@@ -42,7 +48,7 @@ import tqdm
 
 import config
 from formulas import band_formula, drum_density, drum_formula, fret_density, fret_formula, vocal_density, vocal_formula
-from functions import anchors, cache as cache_mod, ini_updater, instruments, timestamp, xlsx_format
+from functions import anchors, cache as cache_mod, ini_updater, instruments, libraries, timestamp, xlsx_format
 
 
 #----------------
@@ -315,7 +321,7 @@ def _normalize_mode(value, where):
 # Raises before any work starts:
 #   unknown mode / instrument key, or 'Restore' as a per-instrument override
 # Restore ignores overrides (every instrument is restored)
-def _resolve_diff_plan(diff_mode, diff_overrides):
+def _resolve_diff_plan(diff_mode, diff_overrides, quiet=False):
     mode = _normalize_mode(diff_mode, "DIFF_WRITE_MODE / --diff-mode")
 
     overrides = {}
@@ -331,7 +337,7 @@ def _resolve_diff_plan(diff_mode, diff_overrides):
         overrides[instrument_key] = override
 
     if mode == "Restore":
-        if overrides:
+        if overrides and not quiet:
             print("Note: DIFF_WRITE_OVERRIDES are ignored during Restore - every instrument is restored")
         return mode, {}
 
@@ -358,6 +364,24 @@ def _column_order_for(sheet_name):
         return profile.column_order
     return [c for c in profile.column_order if c not in profile.hidden_cols]
 
+
+# where a cache's songs came from, as shown ('Clone Hero + YARG', or the path as written)
+def _songs_from(cache):
+    source = cache.get('library_source')
+    if source is None:
+        paths = cache.get('search_paths') or [cache.get('search_path', '?')]
+        source = paths[0] if len(paths) == 1 else f"{len(paths)} folders"
+    return source
+
+
+# '12022026-1830' -> '12/02 18:30'
+def _built_label(cache):
+    stamp = cache.get('generated_at') or ''
+    try:
+        return datetime.datetime.strptime(stamp, timestamp.TS_FORMAT).strftime("%m/%d %H:%M")
+    except ValueError:
+        return stamp or '?'
+
 #---------------------------
 # ANALYZE LOOP
 #---------------------------
@@ -380,15 +404,22 @@ def analyze(cache=None, cache_path=None, header=None, out_dir=None, diff_mode=No
         if cache is not None or cache_path is not None:
             if cache_path is not None:
                 cache_path = timestamp.resolve_cache_path(cache_path)
+                cache = cache_mod.load(cache_path)
             header = cache_mod.resolve_header(cache or {}, cache_path, explicit_header, fallback=header)
-        print(f"\nRestore mode - restoring {header} song.ini difficulties from backup (no spreadsheet this run)")
-        return ini_updater.sync_difficulty("Restore", header)
+        print(f"\nHeader: {header}")
+        print(f"Restore mode - restoring {header} song.ini difficulties from backup (no spreadsheet this run)")
+        result = ini_updater.sync_difficulty("Restore", header)
+        print(libraries.rescan_line((cache or {}).get('library_games')))
+        return result
 
     if cache is None:
         if cache_path is not None:
             cache_path = timestamp.resolve_cache_path(cache_path)
         else:
-            cache_path = timestamp.latest_output('cache', header, out_dir, ext='pkl')
+            try:
+                cache_path = timestamp.latest_output('cache', header, out_dir, ext='pkl')
+            except FileNotFoundError:
+                raise libraries.missing_cache(header) from None
         cache = cache_mod.load(cache_path)
 
     # the cache's own header names the spreadsheet and picks the backup CSV
@@ -396,6 +427,10 @@ def analyze(cache=None, cache_path=None, header=None, out_dir=None, diff_mode=No
     _cache_header, ts = timestamp.split_cache_name(cache_path) if cache_path else (None, None)
     xlsx_out = timestamp.output_path('metrics', header, ts=ts, out_dir=out_dir, ext='xlsx')
     _check_writable(xlsx_out)
+
+    print(f"\nHeader: {header}")
+    cache_name = pathlib.Path(cache_path).name if cache_path else "(cache passed in)"
+    print(f"Cache: {cache_name} (built {_built_label(cache)}), songs from: {_songs_from(cache)}")
 
     # writes only go where the backup already holds the original
     backup_rows = None
@@ -492,16 +527,22 @@ def analyze(cache=None, cache_path=None, header=None, out_dir=None, diff_mode=No
 
     # song.ini write-back happens last, once the spreadsheet is safely saved
     # each instrument uses its resolved mode (override first, then DIFF_WRITE_MODE)
+    # every copy of a song gets the song's value, where its own backup row holds the original
     if write_plan:
-        print()
+        modes = sorted(set(write_plan.values()))
+        label = modes[0] if len(modes) == 1 else "difficulties"
+        copies = {song_path: [copy['path'] for copy in song['copies']]
+                  for song_path, song in cache['songs'].items() if song.get('copies')}
+        print(f"\nWriting {label} to song.ini files - {header} (songs from: {_songs_from(cache)})")
         for instrument_key, instrument_mode in write_plan.items():
             diffs = difficulties_by_instrument[instrument_key]
             if not diffs:
                 continue
             ini_updater.sync_difficulty(
                 instrument_mode, header, instrument=instrument_key,
-                difficulties=diffs, backup_rows=backup_rows,
+                difficulties=diffs, backup_rows=backup_rows, copies=copies,
             )
+        print(libraries.rescan_line(cache.get('library_games')))
     print()
 
     return frames
@@ -547,8 +588,10 @@ def _write_workbook(xlsx_out, sheet_rows, total_rows, frames):
 
 def main():
     parser = argparse.ArgumentParser(description="Compute metrics from a note stream cache.")
-    parser.add_argument('--header', default=None, help="run identifier to look up (default: config.HEADER)")
-    parser.add_argument('--cache', default=None, help="explicit cache path (overrides header lookup)")
+    parser.add_argument('--header', nargs='+', default=None, metavar='NAME',
+                        help="the library (or libraries) to analyze, from each one's latest cache "
+                             "(default: config.HEADER)")
+    parser.add_argument('--cache', default=None, help="explicit cache path (overrides header lookup, one library)")
     parser.add_argument('--diff-mode', default=None,
                          help="CalcTier | RemapDiff | Restore | None. "
                               "Write CalcTier/RemapDiff into each instrument's own diff_* tag "
@@ -556,7 +599,8 @@ def main():
                               "Restore every instrument's originals from backup (skips metrics/"
                               "spreadsheet generation entirely), or None to write nothing this run "
                               "(DIFF_WRITE_OVERRIDES included). Default: config.DIFF_WRITE_MODE. "
-                              "Per-instrument exceptions are config-only, see DIFF_WRITE_OVERRIDES.")
+                              "Per-instrument exceptions are config-only, see DIFF_WRITE_OVERRIDES. "
+                              "Writes run on one library at a time.")
     parser.add_argument('--xlsx-levels', default=None,
                          help="Which EMHX levels to emit, e.g. X, EX, EMHX, or ALL. "
                               "Default: config.XLSX_LEVELS.")
@@ -564,12 +608,29 @@ def main():
 
     # --diff-mode None is a hard off switch for this run - overrides don't write either
     diff_off = args.diff_mode is not None and args.diff_mode.strip().lower() == 'none'
+    diff_overrides = {} if diff_off else None
 
     try:
-        analyze(cache_path=args.cache, header=args.header, diff_mode=args.diff_mode,
-                diff_overrides={} if diff_off else None, xlsx_levels=args.xlsx_levels)
+        libraries.check_config()
+        headers = libraries.headers_from(args.header)
+        if len(headers) > 1:
+            if args.cache:
+                raise libraries.LibraryError("--cache picks one cache - use it with one --header or none")
+            mode = args.diff_mode if args.diff_mode is not None else config.DIFF_WRITE_MODE
+            overrides = diff_overrides if diff_overrides is not None else config.DIFF_WRITE_OVERRIDES
+            global_mode, write_plan = _resolve_diff_plan(mode, overrides, quiet=True)
+            if global_mode or write_plan:
+                raise libraries.LibraryError("song.ini writes run on one library at a time - pick one --header")
+
+        def run(header):
+            analyze(cache_path=args.cache, header=header if args.header else None, diff_mode=args.diff_mode,
+                    diff_overrides=diff_overrides, xlsx_levels=args.xlsx_levels)
+
+        skipped = libraries.run_each(headers, run)
     except (FileNotFoundError, PermissionError, ValueError) as exc:
         raise SystemExit(f"\n{exc}\n")
+    if skipped:
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':
