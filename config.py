@@ -40,11 +40,6 @@ MORE_LIBRARIES = {
     # "Games":    "games",
     # "Pack2026": r"C:\Downloads\Pack 2026",
     # "TestSet":  [r"M:\Test\Official", r"M:\Test\Customs"],
-    "FullBandv4": r"M:\GH RB Analysis Files",
-    "GHKnockoffs": r"M:\GH Knockoffs",
-    "FNFv2": r"M:\FNFestivaltoRB-main",
-    "GH2DX": r"M:\GH2 Customs",
-    "RewriteTest": r"M:\GH RB Analysis Files - Copy",
 }
 
 # ------------------
