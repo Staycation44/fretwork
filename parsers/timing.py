@@ -86,6 +86,6 @@ def converter(tempos, tick_res, warn_label, dropped=()):
 def masks_to_stream(masks_by_tick, to_ms_array):
     ordered_ticks = sorted(masks_by_tick)
     return {
-        'time_ms': to_ms_array(ordered_ticks),
+        'time_ms': to_ms_array(ordered_ticks).astype(np.float32),   # float32 for smaller cache, D is almost identical
         'lanes': np.array([masks_by_tick[t] for t in ordered_ticks], dtype=np.uint8),
     }

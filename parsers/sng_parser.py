@@ -8,9 +8,12 @@ SNG_PARSER - Reads .sng container files into the same metadata-row / note-stream
 Only notes.mid / notes.chart are read out of a container - notes.mid preferred, notes.chart only if
 there's no midi or it fails to parse (same rule build.py applies to song folders)
 
+Each song carries the MD5 + SHA-1 of the notes files inside it
+
 .SNG spec: https://github.com/mdsitton/SngFileFormat
 """
 
+import hashlib
 import pathlib
 import struct
 
@@ -133,6 +136,16 @@ def _read_sng(path):
     return metadata, files
 
 
+# MD5 + 'sha1:'-prefixed SHA-1 of each notes file in the container (the SHA-1 is the duplicate key)
+def _checksums(files):
+    checksums = {}
+    for name in ('notes.mid', 'notes.chart'):
+        if name in files:
+            checksums[name] = hashlib.md5(files[name]).hexdigest()
+            checksums[f'sha1:{name}'] = hashlib.sha1(files[name]).hexdigest()
+    return checksums
+
+
 # --------------------
 # Song-level parsing
 # -------------------
@@ -190,6 +203,7 @@ def sng_song(path):
         warnings.extend(note_stream.pop('warnings', []))
 
     note_stream['warnings'] = warnings
+    note_stream['checksums'] = _checksums(files)
     return meta_row, note_stream
 
 

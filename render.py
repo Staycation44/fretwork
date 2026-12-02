@@ -1,5 +1,5 @@
 """
-RENDER - one PNG per retrieval code based on settings in config + plot
+RENDER - one PNG per retrieval code based on settings in functions/render_config.py + plot
 
 Takes codes from the ANALYZE spreadsheet and writes an individual PNG for each.
 Codes are an 8-digit hash + level (E/M/H/X) + instrument (G/C/R/B/K/D/V/H)
@@ -8,10 +8,16 @@ Codes are an 8-digit hash + level (E/M/H/X) + instrument (G/C/R/B/K/D/V/H)
     python render.py 04821993XG 71620045HB 09933120EK
     python render.py --codes-file picks.txt
     python render.py 04821993XG --header FullTest
+    python render.py 04821993XG --header Library Pack2026
 
 With no --cache given, RENDER loads the most recently built cache for config.HEADER (or --header).
 --cache accepts a full path or a bare cache filename from the caches folder.
 The cache's own header picks the backup CSV used for the original 'diff' in the header line.
+
+Several headers: each code is looked up in each named library's latest cache, in the order given
+    - a code in more than one renders once, from the first library that has it (with a note)
+    - codes in none of them are listed once at the end
+    - a library with no cache is skipped with a note
 
 Curves are recomputed here rather than read from the cache - doesn't take much processing time
 
@@ -35,7 +41,7 @@ import tqdm
 
 import config
 from formulas import drum_density, drum_formula, fret_density, fret_formula, vocal_density, vocal_formula
-from functions import anchors, cache as cache_mod, curves, ini_updater, instruments, plot, timestamp
+from functions import anchors, cache as cache_mod, curves, ini_updater, instruments, libraries, plot, timestamp
 
 
 # One guitar/bass/keys entry - Expert metrics reused when this entry is the Expert level
@@ -159,7 +165,7 @@ RENDERERS = {
 }
 
 
-def render_codes(codes, cache=None, cache_path=None, header=None, out_dir=None):
+def render_codes(codes, cache=None, cache_path=None, header=None, out_dir=None, report_missing=True):
     explicit_header = header
     header = timestamp.validate_header(header or config.HEADER)
 
@@ -167,7 +173,10 @@ def render_codes(codes, cache=None, cache_path=None, header=None, out_dir=None):
         if cache_path is not None:
             cache_path = timestamp.resolve_cache_path(cache_path)
         else:
-            cache_path = timestamp.latest_output('cache', header, ext='pkl')
+            try:
+                cache_path = timestamp.latest_output('cache', header, ext='pkl')
+            except FileNotFoundError:
+                raise libraries.missing_cache(header) from None
         cache = cache_mod.load(cache_path)
 
     # the cache's own header picks the backup CSV (original diffs)
@@ -175,7 +184,7 @@ def render_codes(codes, cache=None, cache_path=None, header=None, out_dir=None):
 
     entries, missing = cache_mod.entries_by_code(cache, codes)
 
-    if missing:
+    if missing and report_missing:
         source = pathlib.Path(cache_path).name if cache_path else f"'{header}' cache"
         print(f"\nNo song for: {', '.join(missing)}")
         print(f"  (looked in {source} - check the codes came from this header's spreadsheet, "
@@ -214,6 +223,43 @@ def render_codes(codes, cache=None, cache_path=None, header=None, out_dir=None):
     return written
 
 
+# several headers -> (written paths, [(header, reason)] skipped)
+# each code renders from the first named header whose latest cache has it
+def render_codes_multi(codes, headers, out_dir=None):
+    caches, skipped = [], []
+    for header in headers:
+        try:
+            cache_path = timestamp.latest_output('cache', header, ext='pkl')
+        except FileNotFoundError:
+            reason = libraries.missing_cache(header).reason
+            print(f"\n{header} skipped - {reason}")
+            skipped.append((header, reason))
+            continue
+        caches.append((header, cache_path, cache_mod.load(cache_path)))
+
+    by_header, missing = {}, []
+    for code in codes:
+        holders = [header for header, _path, cache in caches if cache_mod.entries_by_code(cache, [code])[0]]
+        if not holders:
+            missing.append(str(code).strip())
+            continue
+        by_header.setdefault(holders[0], []).append(code)
+        if len(holders) > 1:
+            print(f"{str(code).strip()} is in {' and '.join(holders)} - rendered from {holders[0]}")
+
+    written = []
+    for header, cache_path, cache in caches:
+        if header in by_header:
+            written += render_codes(by_header[header], cache=cache, cache_path=cache_path, header=header,
+                                    out_dir=out_dir, report_missing=False)
+
+    if missing:
+        print(f"\nNo song for: {', '.join(missing)} (looked in {', '.join(h for h, _p, _c in caches) or 'no caches'})")
+    if skipped:
+        print(f"\n{len(skipped)} of {len(headers)} libraries skipped: {', '.join(h for h, _r in skipped)}\n")
+    return written, skipped
+
+
 def _read_codes_file(path):
     with open(path, encoding='utf-8') as f:
         return [line.strip() for line in f if line.strip()]
@@ -223,8 +269,9 @@ def main():
     parser = argparse.ArgumentParser(description="Render curve views for one or more songs.")
     parser.add_argument('codes', nargs='*', help="retrieval code(s) from the metrics spreadsheet, e.g. 04821993XB")
     parser.add_argument('--codes-file', default=None, help="file with one code per line")
-    parser.add_argument('--header', default=None, help="run identifier to look up (default: config.HEADER)")
-    parser.add_argument('--cache', default=None, help="explicit cache path (overrides header lookup)")
+    parser.add_argument('--header', nargs='+', default=None, metavar='NAME',
+                        help="the library (or libraries) to look codes up in (default: config.HEADER)")
+    parser.add_argument('--cache', default=None, help="explicit cache path (overrides header lookup, one library)")
     parser.add_argument('--out-dir', default=None, help="PNG output directory (default: config.RENDER_DIR in the tool's folder)")
     args = parser.parse_args()
 
@@ -236,9 +283,19 @@ def main():
         parser.error("give at least one code, or --codes-file")
 
     try:
-        render_codes(codes, cache_path=args.cache, header=args.header, out_dir=args.out_dir)
+        libraries.check_config()
+        headers = libraries.headers_from(args.header)
+        if len(headers) == 1:
+            render_codes(codes, cache_path=args.cache, header=headers[0] if args.header else None,
+                         out_dir=args.out_dir)
+            return
+        if args.cache:
+            raise libraries.LibraryError("--cache picks one cache - use it with one --header or none")
+        _written, skipped = render_codes_multi(codes, headers, out_dir=args.out_dir)
     except (FileNotFoundError, ValueError) as exc:
         raise SystemExit(f"\n{exc}\n")
+    if skipped:
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':

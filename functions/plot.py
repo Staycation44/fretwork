@@ -17,7 +17,7 @@ Vocals: Pitch/Syllables/D share an axis, D approximated by R*Pitch + Syllables
         > H1-H3 D curves
         > both charts share one y-scale
 
-Light/dark themes can be set in config
+Light/dark themes and colors are set in functions/render_config.py
 
 All three layouts share one set of helpers (axes styling, header, save) - only the curves differ
 Text is drawn with parse_math off, so '$' in names prints literally instead of as mathtext
@@ -37,7 +37,7 @@ from matplotlib import font_manager
 from matplotlib.ticker import FuncFormatter, MaxNLocator
 
 import config
-from functions import instruments, timestamp
+from functions import instruments, render_config, timestamp
 
 # fixed header truncation limits - keeps PNG width consistent song to song
 TITLE_LIMIT = 44      # applied to song title and artist separately
@@ -50,7 +50,7 @@ KICK_MODE_LABELS = {
     '2x': '2x (double pedal)',
 }
 
-# harmony part line colors, overridable in config
+# harmony part line colors, overridable in render_config
 HARMONY_PART_COLORS = {
     'harm1': '#FF4FA0',
     'harm2': '#3FD9D0',
@@ -121,9 +121,9 @@ def level_instrument_label(entry):
 def resolve_profile(profile=None):
     if profile is not None:
         return dict(profile)
-    mode = config.RENDER_DEFAULT.get('mode', 'light')
-    theme = config.RENDER_THEMES.get(mode, config.RENDER_THEMES['light'])
-    return {**config.RENDER_DEFAULT, **theme}
+    mode = render_config.RENDER_DEFAULT.get('mode', 'light')
+    theme = render_config.RENDER_THEMES.get(mode, render_config.RENDER_THEMES['light'])
+    return {**render_config.RENDER_DEFAULT, **theme}
 
 # Header text
 def _ellipsize(text, limit):

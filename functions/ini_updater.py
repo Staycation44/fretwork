@@ -320,6 +320,7 @@ def backup_data(songs, header):
 
 # Restores every song.ini for header back to its backed-up diff_* values
 # 'missing' cells remove the tag again, blank cells are left alone
+# Every row is restored, so copies of a song are restored with it
 # Returns (tally, failures)
 #   tally    - Counter of 'written' / 'unchanged' / 'container' (.sng/rb3con/songs.dta, no song.ini to patch)
 #   failures - (song_path, error, message) rows - a song folder was moved, deleted, etc
@@ -356,7 +357,8 @@ def restore_from_backup(header):
 # difficulties:  dict song_path -> {'RemapDiff': int, 'CalcTier': int} for diff write modes
 # backup_rows:   load_backup_rows(header), loaded once by the caller - songs without a
 #                backed-up cell for this instrument are skipped (their original isn't safe yet)
-def sync_difficulty(mode, header, instrument=None, difficulties=None, backup_rows=None):
+# copies:        dict song_path -> [copy song_path, ...] - each copy gets the song's value, guarded by its own row
+def sync_difficulty(mode, header, instrument=None, difficulties=None, backup_rows=None, copies=None):
     if mode is None:
         return None
 
@@ -378,18 +380,20 @@ def sync_difficulty(mode, header, instrument=None, difficulties=None, backup_row
 
     if backup_rows is None:
         backup_rows = load_backup_rows(header)
+    copies = copies or {}
     diff_tag = instruments.DIFF_TAGS[instrument]
 
     tally, failed = collections.Counter(), []
     for song_path, song_diffs in difficulties.items():
-        # containers are reported as such even when they're also not backed up
-        if not is_container_song(song_path) and not backup_rows.get(song_path, {}).get(diff_tag):
-            tally['not_backed_up'] += 1
-            continue
-        outcome, failure = _patch_song(song_path, {diff_tag: song_diffs[mode]})
-        tally[outcome] += 1
-        if failure:
-            failed.append(failure)
+        for target in [song_path, *copies.get(song_path, [])]:
+            # containers are reported as such even when they're also not backed up
+            if not is_container_song(target) and not backup_rows.get(target, {}).get(diff_tag):
+                tally['not_backed_up'] += 1
+                continue
+            outcome, failure = _patch_song(target, {diff_tag: song_diffs[mode]})
+            tally[outcome] += 1
+            if failure:
+                failed.append(failure)
 
     _report(f"Applied {mode} to {tally['written']} song.inis [{instrument}]", tally, [
         ('unchanged', "unchanged (already the written value)"),

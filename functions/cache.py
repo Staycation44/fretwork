@@ -1,20 +1,26 @@
 """
 CACHE - The cache save/load pieces and retrieval code generation
-BUILD writes a cache of all the song data needed from the search_path in config.py
+BUILD writes a cache of all the song data needed from a library's song folders (config.py / --path)
 ANALYZE and RENDER can read from caches to generate metrics/visuals
 
 Shape:
     {
-        'header':       str,                 # HEADER the cache was built under (used for backup/output names)
-        'generated_at': str,
-        'search_path':  str,
-        'codes':        {code: song_path},   # code = 8-digit song hash + level letter + instrument letter
+        'header':         str,                 # HEADER the cache was built under (used for backup/output names)
+        'generated_at':   str,
+        'search_paths':   [str],               # the song folders walked (resolved)
+        'library_source': str,                 # where the songs came from, as shown: a path or "Clone Hero + YARG"
+        'library_games':  ('ch', 'yarg') | ('ch',) | ('yarg',) | None,   # None: a folder source
+        'codes':          {code: song_path},   # code = 8-digit song hash + level letter + instrument letter
         'songs': {
             song_path: {
                 'song_path':     str,
                 'meta':          {...},   # trimmed ini row, incl. per-instrument Difficulty dict (Expert-referenced,
                                           # None where song.ini has no diff_* tag)
-                'source_format': 'chart' | 'mid',
+                'source_format': 'chart' | 'mid' | 'dta',
+                'checksums':     {'notes.mid': md5, 'sha1:notes.mid': sha1, ...},   # per notes file read
+                'found_at':      str,     # the path the walk found it at (not resolved; a container's file)
+                'copies':        [{'path', 'found_at', 'kind', 'checksums'}, ...],  # the same chart elsewhere,
+                                          # not parsed (kind: 'folder' | 'sng' | 'pack'), empty when there are none
                 'codes':         {instrument_key: {level_key: code, ...}, ...},
                 'instruments': {
                     instrument_key: {

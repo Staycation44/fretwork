@@ -12,6 +12,7 @@ Entries marked (validate_ignore ...) - GH2's tutorial lessons - aren't songs and
 
 One songs.dta holds many songs, so song_path for each is f"{songs.dta path}::{shortname}" (same idea as rb3con)
 A song that fails inside a pack is logged on its own, the rest of the pack still loads
+Each chart carries the MD5 + SHA-1 of its .mid / .mid.edat (the SHA-1 is the duplicate key)
 
 MIDI LOOKUP: midi_file paths are relative to the pack root, which isn't always the DTA's own folder
 (GH2 keeps songs.dta in config/) so each path is tried against the DTA's folder and then its parents
@@ -44,6 +45,7 @@ GH2 songs.dta reference: https://mariteaux.somnolescent.net/modding/guitar-hero/
 GH2DX locale_authors.dta: https://github.com/Milohax-archive/Guitar-Hero-II-Deluxe/blob/2.0/_ark/ui/eng/locale_authors.dta
 """
 
+import hashlib
 import pathlib
 
 from functions import library_walk
@@ -206,7 +208,9 @@ def _read_stream(midi_path, song_path):
     if data[:len(EDAT_MAGIC)] == EDAT_MAGIC:
         raise DtaPackError(f"{song_path}: {midi_path.name} is an encrypted EDAT (NPD header) - "
                            f"only unencrypted .mid.edat files can be read")
-    return mid_parser.mid_notes_from_bytes(data, song_path, warn_label=f"{song_path}!{midi_path.name}")
+    note_stream = mid_parser.mid_notes_from_bytes(data, song_path, warn_label=f"{song_path}!{midi_path.name}")
+    note_stream['checksums'] = {'notes.mid': hashlib.md5(data).hexdigest(), 'sha1:notes.mid': hashlib.sha1(data).hexdigest()}
+    return note_stream
 
 
 # co-op MIDI by game role: its PART GUITAR is the co-op lead unless the file has a real PART GUITAR COOP
