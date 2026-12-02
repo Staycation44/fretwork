@@ -33,11 +33,11 @@ Optionally, applies calculated difficulty to `song.ini` files for use in-game, o
 
 If you have a standard install and are running just your libraries as set in CH or YARG you should no longer need to set a file path.
 
-Before running anything, open `config.py` and check these values:
+You may need to make some changes if you have a portable install
 
 | Setting | What it does | Example |
 |---|---|---|
-| `LIBRARY_PATH` | Your song library: a folder, a list of folders, or the folders the games list (`"games"` = Clone Hero + YARG, `"ch"`, `"yarg"`) | `r"C:\Users\[user]\Documents\Clone Hero\Songs"` or `"games"` (default, no issues if you only play one or the other) |
+| `LIBRARY_PATH` | Your song library: a folder, a list of folders, or the folders the games use | `r"C:\Users\[user]\Documents\Clone Hero\Songs"` or `"games"` (default, no issues if you only play one or the other) |
 | `HEADER` | A short name for the library, becomes the prefix on every output file | `"Library"` (default) |
 | `MORE_LIBRARIES` | Optional: more libraries set as {"header": "path",} | `{"Pack2026": r"C:\Downloads\Pack 2026"}` |
 | `CH_PORTABLE_PATH` / `YARG_DATA_PATH` | Only for `"games"` / `"ch"` / `"yarg"`, for portable installs | `None` (default) |
