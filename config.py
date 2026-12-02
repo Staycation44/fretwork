@@ -60,7 +60,7 @@ YARG_DATA_PATH = None
 
 # XLSX_LEVELS controls which of Easy/Medium/Hard/Expert are written to the spreadsheet
 # takes any combination of "EMHX" or "ALL" (Easy + Expert = "EX", Medium only = "M", etc.)
-XLSX_LEVELS = "X"
+XLSX_LEVELS = "ALL"
 
 # This controls whether the spreadsheet includes the extra metrics (VPS/NPS subtypes, N, V, COV)
 # default is false, just producing D, Remap, CalcTier, True to add extra hidden columns for diagnostics
@@ -82,7 +82,7 @@ EXTRA_METRICS = False
 # Overridable per-run with --diff-mode on ANALYZE (--diff-mode None writes nothing, overrides included)
 # Safest to leave this at None and use --diff-mode when you actually want to override
 # Writes run on one library at a time, and reach every copy of a song (the same chart in more than one folder)
-DIFF_WRITE_MODE = "CalcTier" # None | "CalcTier" | "RemapDiff" | "Restore"
+DIFF_WRITE_MODE = None      # None | "CalcTier" | "RemapDiff" | "Restore"
 
 # DIFF_WRITE_OVERRIDES lets specific instruments use a different mode than DIFF_WRITE_MODE (or skip writing)
 #   - applies even when DIFF_WRITE_MODE is None - only the instruments listed here are written
