@@ -15,7 +15,7 @@ each song folder under /songs/ is matched to its own entry in songs.dta by its i
 song_path for each is f"{container path}::{song_id}" since there's no per-song file to key against
 A song that fails inside a multi-song pack is logged on its own, the rest should still load
 
-Each song carries the MD5 + SHA-1 of its .mid (midi_checksums, also used by dta_parser)
+Each song carries the MD5 + SHA-1 of its .mid
 
 DIFFICULTY: DTA rank values -> 0-6 tiers live in parsers/dta.py (RANK_DIFF_MAPS, shared with dta_parser)
 
@@ -32,24 +32,11 @@ from parsers import dta, ini_parser, mid_parser, pool
 
 STFS_MAGICS = (b'CON ', b'LIVE', b'PIRS')
 
-# Fast path by name - anything else is detected by its STFS magic (see sniff_rb3con)
-FILENAME_SUFFIXES = ('_rb3con', '.rb3con')
+# Fast path by name, an extensionless file is checked for STFS magic
+FILENAME_SUFFIXES = ('_rb3con',)
 
 # _Stfs reads this much header up front, so anything smaller can't be a valid package
 STFS_HEADER_SIZE = 0x971A
-
-# Never checked: covers the bulk of a typical library
-NON_CON_EXTS = frozenset({
-    '.ogg', '.opus', '.mp3', '.wav', '.flac', '.mogg',
-    '.png', '.jpg', '.jpeg', '.bmp', '.webp', '.gif',
-    '.mp4', '.webm', '.avi', '.mkv', '.mov',
-    '.ini', '.chart', '.mid', '.midi', '.txt', '.dta', '.json', '.xml',
-    '.sng', '.yargsong', '.zip', '.rar', '.7z', '.exe', '.dll',
-    # unpacked GH2 ARKs files
-    '.dtb', '.hdr', '.ark', '.vgs', '.voc', '.milo_ps2', '.bmp_ps2', '.png_ps2', '.fac', '.icn', '.ipu', '.dtx',
-    # extracted PS3 packs (PKG contents)
-    '.edat', '.milo_ps3', '.png_ps3',
-})
 
 class Rb3ConError(ValueError):
     """Raised for a malformed/unrecognized rb3con package."""
@@ -60,13 +47,8 @@ def is_rb3con_filename(name):
     return any(lname.endswith(suffix) for suffix in FILENAME_SUFFIXES)
 
 
-# Content-based detection for packages without a recognizable suffix
-# (bare hex IDs, renamed files, .con/_con, etc)
-def sniff_rb3con(path, ext=None):
-    if ext is None:
-        ext = os.path.splitext(path)[1].lower()
-    if ext in NON_CON_EXTS:
-        return False
+# Content-based detection for packages without a _rb3con name
+def sniff_rb3con(path):
     try:
         if os.path.getsize(path) < STFS_HEADER_SIZE:
             return False
@@ -79,13 +61,6 @@ def sniff_rb3con(path, ext=None):
 # ------------------------
 # STFS container reading
 # ------------------------
-
-def _read_exact(f, n, what):
-    data = f.read(n)
-    if len(data) != n:
-        raise Rb3ConError(f"truncated while reading {what} ({len(data)}/{n} bytes)")
-    return data
-
 
 class _BlockHash:
     __slots__ = ('info', 'nextblock')
@@ -146,13 +121,13 @@ class _Stfs:
         if magic not in STFS_MAGICS:
             raise Rb3ConError(f"not an STFS package (bad magic {magic!r})")
         self.fd.seek(0)
-        header = self.fd.read(0x971A)
-        if len(header) < 0x971A:
+        header = self.fd.read(STFS_HEADER_SIZE)
+        if len(header) < STFS_HEADER_SIZE:
             raise Rb3ConError("truncated STFS header")
 
         entry_id = struct.unpack(">I", header[0x340:0x344])[0]
         self.table_size_shift = 0 if ((entry_id + 0xFFF) & 0xF000) >> 0xC == 0xB else 1
-        self.table_spacing = ((0xAB, 0x718F, 0xFE7DA), (0xAC, 0x723A, 0xFD00B))
+        self.table_step = 0xAC if self.table_size_shift else 0xAB     # blocks between level-0 hash tables
 
         self.filetable_blockcount = struct.unpack("<H", header[0x37C:0x37E])[0]
         self.filetable_blocknumber = struct.unpack("<I", header[0x37E:0x381] + b'\x00')[0]
@@ -177,7 +152,7 @@ class _Stfs:
 
     def _get_blockhash(self, blocknum, table_offset=0):
         record = blocknum % 0xAA
-        tablenum = blocknum // 0xAA * self.table_spacing[self.table_size_shift][0]
+        tablenum = blocknum // 0xAA * self.table_step
         if blocknum >= 0xAA:
             tablenum += (blocknum // 0x70E4 + 1) << self.table_size_shift
             if blocknum >= 0x70E4:
@@ -226,7 +201,6 @@ class _Stfs:
             except Rb3ConError:
                 continue
 
-        self.entries = entries
         self.paths = {}
         for entry in entries:
             parts = [entry.name]
@@ -284,9 +258,9 @@ def rb3con_songs(path):
         dta_songs = {entry[0]: entry for entry in dta.song_entries(dta.parse(dta_text))}
 
         song_folders = {
-            p[len('songs/'):].split('/', 1)[0]: f"songs/{p[len('songs/'):].split('/', 1)[0]}"
+            p[len('songs/'):]: p
             for p, e in stfs.paths.items()
-            if e.isdirectory and p.lower().startswith('songs/') and p.count('/') == 1 and p != 'songs'
+            if e.isdirectory and p.lower().startswith('songs/') and p.count('/') == 1
         }
 
         results = []
