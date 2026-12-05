@@ -56,8 +56,10 @@ _MID_NAME = "notes.mid"
 # .sng (Clone Hero container)
 SNG_EXTS = ('.sng',)
 
-# .yargsong deliberately exclusion due to licensing encryption
+# .yargsong deliberately excluded due to licensing encryption
 UNSUPPORTED_EXTS = ('.yargsong',)
+
+CON_EXTS = ('',)
 
 
 # One walk of the library: file lists for the parsers + counts for the terminal report
@@ -98,8 +100,8 @@ def scan_library(roots):
                     found(sng_files[-1])
                 elif ext in unsupported:
                     unsupported[ext] += 1
-                elif rb3con_parser.sniff_rb3con(os.path.join(dirpath, name), ext):
-                    # rb3con without a recognizable suffix, matched by STFS magic
+                elif ext in CON_EXTS and rb3con_parser.sniff_rb3con(os.path.join(dirpath, name)):
+                    # rb3con, matched by STFS magic
                     rb3con_files.append(pathlib.Path(dirpath, name))
                     found(rb3con_files[-1])
 
