@@ -15,7 +15,7 @@ To use the tool setup **config** and run these in order:
 
 1. **Build** - Scan a library, save everything into a cache file, & create a backup of original difficulties
 2. **Analyze** - Turn Build's cache into an .xlsx spreadsheet including song metadata and calculated metrics for every song/instrument combo.
-Optionally, applies calculated difficulty to `song.ini` files for use in-game, or restores them back to their originals from the backup
+Optionally, applies calculated difficulty to `song.ini` files for use in-game (container files are skipped), or restores them back to their originals from the backup
 3. **Render** - Output a PNG graph of metrics over time for one or more song/instrument combos based on a retrieval code from the spreadsheet
 
 ## Index <!-- omit in toc -->
@@ -75,7 +75,7 @@ By default this will run on the `LIBRARY_PATH` & `HEADER` set in the config.
 
 `analyze.py` loads the most recent cache for your config's `HEADER`, computes difficulty metrics for every song/instrument/selected level combo, and writes a **.xlsx spreadsheet**.
 
-Optionally, `analyze.py` can also update each instrument's `song.ini` `diff_*` tag for use in-game. You can also restore all of them to the original assigned value. This option runs via args or `DIFF_WRITE_MODE` in the config.
+Optionally, `analyze.py` can also update each instrument's `song.ini` `diff_*` tag for use in-game (container files are skipped: con, pkg, sng). You can also restore all of them to the original assigned value. This option runs via args or `DIFF_WRITE_MODE` in the config.
 
 **Outputs in `/metrics` folder:**
 
