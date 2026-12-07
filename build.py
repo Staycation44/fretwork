@@ -43,7 +43,7 @@ import pathlib
 
 import config
 from functions import cache as cache_mod, duplicates, ini_updater, instruments, libraries, library_walk, timestamp
-from parsers import chart_parser, dta_parser, ini_parser, mid_parser, rb3con_parser, sng_parser
+from parsers import chart_parser, dta_parser, ini_parser, mid_parser, pool, rb3con_parser, sng_parser
 
 # The ini columns that survive to the metrics spreadsheet, aside from per-instrument Difficulty
 META_KEYS = ('Name', 'Artist', 'Charter', 'Release', 'Official')
@@ -238,7 +238,13 @@ def skip_duplicate_songs(scan, songs, copies):
 # build
 # ------
 
+# every parser loop in the build shares one process pool
 def build_cache(roots, header=None, source=None, out_dir=None, notes=()):
+    with pool.shared(config.PARSE_MAX_WORKERS):
+        return _build_cache(roots, header, source, out_dir, notes)
+
+
+def _build_cache(roots, header=None, source=None, out_dir=None, notes=()):
     roots = library_walk.library_roots(roots)
     header = timestamp.validate_header(header or config.HEADER)
     source = source if source is not None else [str(r) for r in roots]
@@ -441,7 +447,8 @@ def main():
         if args.path and len(args.header) > 1:
             raise libraries.LibraryError("--path builds one library - give one --header")
         headers = libraries.headers_from(args.header)
-        skipped = libraries.run_each(headers, lambda header: build_library(header, args.path))
+        with pool.shared(config.PARSE_MAX_WORKERS):     # one pool for every library built
+            skipped = libraries.run_each(headers, lambda header: build_library(header, args.path))
     except ValueError as exc:
         raise SystemExit(f"\n{exc}\n")
     if skipped:
