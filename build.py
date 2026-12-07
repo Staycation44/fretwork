@@ -36,14 +36,18 @@ midi preferred if both chart & mid exist per game convetions, chart is a fallbac
 """
 
 import argparse
+import concurrent.futures
 import csv
+import functools
 import hashlib
 import os
 import pathlib
 
+import tqdm
+
 import config
 from functions import cache as cache_mod, duplicates, ini_updater, instruments, libraries, library_walk, timestamp
-from parsers import chart_parser, dta_parser, ini_parser, mid_parser, rb3con_parser, sng_parser
+from parsers import chart_parser, dta_parser, ini_parser, mid_parser, pool, rb3con_parser, sng_parser
 
 # The ini columns that survive to the metrics spreadsheet, aside from per-instrument Difficulty
 META_KEYS = ('Name', 'Artist', 'Charter', 'Release', 'Official')
@@ -61,6 +65,16 @@ UNSUPPORTED_EXTS = ('.yargsong',)
 
 CON_EXTS = ('',)
 
+HASH_WORKERS = 8
+
+# folder -> its resolved path
+@functools.lru_cache(maxsize=None)
+def _resolved_dir(folder):
+    return str(pathlib.Path(folder).resolve())
+
+# notes file -> its song folder, resolved
+def _folder(notes_file):
+    return _resolved_dir(str(pathlib.Path(notes_file).parent))
 
 # One walk of the library: file lists for the parsers + counts for the terminal report
 # 'found_at' maps each song folder / container file, resolved, to the path the walk found it at
@@ -106,7 +120,8 @@ def scan_library(roots):
                     found(rb3con_files[-1])
 
     for dirpath in ini_dirs | note_dirs:
-        found(dirpath)
+        # resolved once here and cached
+        found_at.setdefault(_resolved_dir(str(pathlib.Path(dirpath))), str(dirpath))
 
     return {
         'ini': ini_files,
@@ -120,26 +135,33 @@ def scan_library(roots):
         'found_at': found_at,
     }
 
-
-# song_path -> the path the walk found it at (a container song: its container file's)
+# song_path -> the path walk found
 def found_at_for(scan, song_path):
     return scan['found_at'].get(str(song_path).split('::', 1)[0], str(song_path))
 
+# one notes file -> ((MD5, SHA-1), None), or (None, the error reading it)
+def _hash_notes(notes_file):
+    try:
+        data = pathlib.Path(notes_file).read_bytes()
+    except OSError as exc:
+        return None, exc
+    return (hashlib.md5(data).hexdigest(), hashlib.sha1(data).hexdigest()), None
 
 # MD5 + 'sha1:'-prefixed SHA-1 of every notes file
 def notes_checksums(scan, errors=None):
+    files = [(kind, notes_file) for kind in ('mid', 'chart') for notes_file in scan[kind]]
     checksums = {}
-    for kind in ('mid', 'chart'):
-        for notes_file in scan[kind]:
-            folder = str(pathlib.Path(notes_file).parent.resolve())
-            try:
-                data = pathlib.Path(notes_file).read_bytes()
-            except OSError as exc:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=HASH_WORKERS) as threads:
+        results = threads.map(_hash_notes, [notes_file for _kind, notes_file in files])
+        for (kind, notes_file), (sums, exc) in zip(files, tqdm.tqdm(results, total=len(files),
+                                                                    desc="Hashing notes", unit="file")):
+            if exc is not None:
                 if errors is not None:
                     errors.append((str(notes_file), 'ChecksumError', str(exc) or repr(exc)))
                 continue
-            checksums.setdefault(folder, {})[f'notes.{kind}'] = hashlib.md5(data).hexdigest()
-            checksums[folder][f'sha1:notes.{kind}'] = hashlib.sha1(data).hexdigest()
+            folder = _folder(notes_file)
+            checksums.setdefault(folder, {})[f'notes.{kind}'] = sums[0]
+            checksums[folder][f'sha1:notes.{kind}'] = sums[1]
     return checksums
 
 
@@ -153,10 +175,10 @@ def build_note_index(scan, errors):
     mid_streams = mid_parser.mid_loop(scan['mid'], errors, max_workers=config.PARSE_MAX_WORKERS)
 
     # keyed the same way the parsers key song_path
-    mid_dirs = {str(pathlib.Path(f).parent.resolve()) for f in scan['mid']}
+    mid_dirs = {_folder(f) for f in scan['mid']}
     charts_to_parse = []
     for chart_file in scan['chart']:
-        folder = str(pathlib.Path(chart_file).parent.resolve())
+        folder = _folder(chart_file)
         if folder in mid_streams:
             errors.append((str(chart_file), 'MultipleChart',
                            "folder also has notes.mid - notes.mid used, notes.chart ignored"))
@@ -192,7 +214,7 @@ def skip_duplicate_folders(scan, ini_rows, errors):
     checksums = notes_checksums(scan, errors)
     files_by_folder = {}
     for notes_file in scan['mid'] + scan['chart']:
-        files_by_folder.setdefault(str(pathlib.Path(notes_file).parent.resolve()), []).append(notes_file)
+        files_by_folder.setdefault(_folder(notes_file), []).append(notes_file)
 
     candidates = []
     for folder, files in files_by_folder.items():
@@ -208,7 +230,7 @@ def skip_duplicate_folders(scan, ini_rows, errors):
               for kept, others in groups.items()}
 
     def keep(notes_file):
-        return str(pathlib.Path(notes_file).parent.resolve()) not in dropped
+        return _folder(notes_file) not in dropped
 
     scan['mid'] = [f for f in scan['mid'] if keep(f)]
     scan['chart'] = [f for f in scan['chart'] if keep(f)]
@@ -238,7 +260,17 @@ def skip_duplicate_songs(scan, songs, copies):
 # build
 # ------
 
+# every parser loop in the build shares one process pool
 def build_cache(roots, header=None, source=None, out_dir=None, notes=()):
+    with pool.shared(config.PARSE_MAX_WORKERS) as executor:
+        # start the worker processes now
+        for _ in range(os.cpu_count() or 1):
+            executor.submit(int)
+        return _build_cache(roots, header, source, out_dir, notes)
+
+
+def _build_cache(roots, header=None, source=None, out_dir=None, notes=()):
+    _resolved_dir.cache_clear()
     roots = library_walk.library_roots(roots)
     header = timestamp.validate_header(header or config.HEADER)
     source = source if source is not None else [str(r) for r in roots]
@@ -441,7 +473,8 @@ def main():
         if args.path and len(args.header) > 1:
             raise libraries.LibraryError("--path builds one library - give one --header")
         headers = libraries.headers_from(args.header)
-        skipped = libraries.run_each(headers, lambda header: build_library(header, args.path))
+        with pool.shared(config.PARSE_MAX_WORKERS):     # one pool for every library built
+            skipped = libraries.run_each(headers, lambda header: build_library(header, args.path))
     except ValueError as exc:
         raise SystemExit(f"\n{exc}\n")
     if skipped:
