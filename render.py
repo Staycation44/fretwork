@@ -4,11 +4,11 @@ RENDER - one PNG per retrieval code based on settings in functions/render_config
 Takes codes from the ANALYZE spreadsheet and writes an individual PNG for each.
 Codes are an 8-digit hash + level (E/M/H/X) + instrument (G/C/R/B/K/D/V/H)
 
-    python render.py 04821993XG
-    python render.py 04821993XG 71620045HB 09933120EK
-    python render.py --codes-file picks.txt
-    python render.py 04821993XG --header FullTest
-    python render.py 04821993XG --header Library Pack2026
+    py render.py 04821993XG
+    py render.py 04821993XG 71620045HB 09933120EK
+    py render.py --codes-file picks.txt
+    py render.py 04821993XG --header FullTest
+    py render.py 04821993XG --header Library Pack2026
 
 With no --cache given, RENDER loads the most recently built cache for config.HEADER (or --header).
 --cache accepts a full path or a bare cache filename from the caches folder.

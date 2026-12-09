@@ -26,11 +26,11 @@ folders with a chart/mid but no song.ini plus unsupported .yargsong files are co
 
 Run this once or whenever your song library changes significantly
 
-    python build.py
-    python build.py --header Pack2026
-    python build.py --header Library Pack2026
-    python build.py --path "M:/Rhythm Game Songs" --header FullTest
-    python build.py --path games --header Games
+    py build.py
+    py build.py --header Pack2026
+    py build.py --header Library Pack2026
+    py build.py --path "M:/Rhythm Game Songs" --header FullTest
+    py build.py --path games --header Games
 
 midi preferred if both chart & mid exist per game convetions, chart is a fallback for unparseable midi
 """

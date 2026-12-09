@@ -6,13 +6,13 @@ Using Restore skips the calculations/spreadsheet generation and only restores so
 pairs cache and spreadsheet together
     FullTest_cache_08052026-0330.pkl  ->  FullTest_metrics_08052026-0330.xlsx
 
-    python analyze.py
-    python analyze.py --header FullTest
-    python analyze.py --header Library Pack2026      (one spreadsheet per library, from existing caches)
-    python analyze.py --cache FullTest_cache_08052026-0330.pkl
-    python analyze.py --diff-mode CalcTier
-    python analyze.py --diff-mode Restore
-    python analyze.py --diff-mode None        (writes nothing this run, DIFF_WRITE_OVERRIDES included)
+    py analyze.py
+    py analyze.py --header FullTest
+    py analyze.py --header Library Pack2026      (one spreadsheet per library, from existing caches)
+    py analyze.py --cache FullTest_cache_08052026-0330.pkl
+    py analyze.py --diff-mode CalcTier
+    py analyze.py --diff-mode Restore
+    py analyze.py --diff-mode None        (writes nothing this run, DIFF_WRITE_OVERRIDES included)
 
 Several libraries: each header's latest cache, one after another - a header with no cache is skipped with a note
 song.ini reqrites can only be run on one library
