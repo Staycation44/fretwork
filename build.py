@@ -87,7 +87,9 @@ def scan_library(roots):
     def found(path):
         found_at.setdefault(str(pathlib.Path(path).resolve()), str(path))
 
-    for dirpath, _dirnames, filenames in library_walk.walk_library(roots):
+    # bar counts folders, so a big library shows it's moving
+    walk = tqdm.tqdm(library_walk.walk_library(roots), desc="Scanning library", unit=" folders")
+    for dirpath, _dirnames, filenames in walk:
         for name in filenames:
             key = name.lower()
             if key == _INI_NAME:
@@ -119,7 +121,9 @@ def scan_library(roots):
                     rb3con_files.append(pathlib.Path(dirpath, name))
                     found(rb3con_files[-1])
 
-    for dirpath in ini_dirs | note_dirs:
+    song_dirs = ini_dirs | note_dirs
+    for dirpath in tqdm.tqdm(song_dirs, total=len(song_dirs), desc="Resolving song folders", unit=" folders",
+                             leave=False):
         # resolved once here and cached
         found_at.setdefault(_resolved_dir(str(pathlib.Path(dirpath))), str(dirpath))
 

@@ -224,15 +224,26 @@ def midi_checksums(mid_bytes):
     return {'notes.mid': hashlib.md5(mid_bytes).hexdigest(), 'sha1:notes.mid': hashlib.sha1(mid_bytes).hexdigest()}
 
 
-def _rb3con_song(stfs, song_id, song_entry, folder_path):
+# (folder, midi file name) from an entry's (song (name "songs/<folder>/<file>"))
+def _song_folder(song_entry):
+    song = dta.find(song_entry, 'song')
+    name = dta.find_text(song, 'name') if song else None
+    parts = str(name or '').replace('\\', '/').strip('/').split('/')
+    if len(parts) >= 3 and parts[0].lower() == 'songs':
+        return parts[1], parts[-1] + '.mid'
+    return None, None
+
+
+# mid_name: the .mid from songs.dta names, otherwise the folder's first .mid
+def _rb3con_song(stfs, song_id, song_entry, folder_path, mid_name=None):
     song_path = f"{stfs.path}::{song_id}"
 
     meta_row = ini_parser.ini_metadata_from_pairs(dta.song_pairs(song_entry), song_path)
 
-    mid_entry = next(
-        (e for path, e in stfs.paths.items()
-         if path.startswith(folder_path + '/') and path.lower().endswith('.mid') and not e.isdirectory),
-        None)
+    in_folder = [(path, e) for path, e in stfs.paths.items()
+                 if path.startswith(folder_path + '/') and path.lower().endswith('.mid') and not e.isdirectory]
+    mid_entry = next((e for path, e in in_folder if mid_name and path.lower() == f"{folder_path}/{mid_name}".lower()),
+                     None) or next((e for _, e in in_folder), None)
     if mid_entry is None:
         raise Rb3ConError(f"{song_path}: no .mid file found under {folder_path}")
 
@@ -258,7 +269,7 @@ def rb3con_songs(path):
         dta_songs = {entry[0]: entry for entry in dta.song_entries(dta.parse(dta_text))}
 
         song_folders = {
-            p[len('songs/'):]: p
+            p[len('songs/'):].lower(): p
             for p, e in stfs.paths.items()
             if e.isdirectory and p.lower().startswith('songs/') and p.count('/') == 1
         }
@@ -266,13 +277,18 @@ def rb3con_songs(path):
         results = []
         song_errors = []
         matched = 0
-        for song_id, folder_path in song_folders.items():
-            song_entry = dta_songs.get(song_id)
-            if song_entry is None:
+        for song_id, song_entry in dta_songs.items():
+            folder, mid_name = _song_folder(song_entry)
+            folder_path = song_folders.get((folder or song_id).lower()) or song_folders.get(song_id.lower())
+            if folder_path is None:
+                if dta.find(song_entry, 'song') is not None:
+                    song_errors.append(pool.error_row(
+                        f"{path}::{song_id}",
+                        Rb3ConError(f"no song folder for {song_id} (songs/{folder or song_id}/ isn't in the package)")))
                 continue
             matched += 1
             try:
-                results.append(_rb3con_song(stfs, song_id, song_entry, folder_path))
+                results.append(_rb3con_song(stfs, song_id, song_entry, folder_path, mid_name))
             except Exception as exc:
                 # one broken song doesn't remove the pack
                 song_errors.append(pool.error_row(f"{path}::{song_id}", exc))
@@ -297,5 +313,5 @@ def _rb3con_worker(file):
 
 # rb3con packages -> (ini_rows, note_index): dicts keyed by song_path for build.py
 def rb3con_loop(files, errors=None, max_workers=None):
-    results = pool.run_parallel(_rb3con_worker, files, "Parsing rb3con", "file", max_workers)
+    results = pool.run_parallel(_rb3con_worker, files, "Parsing rb3con", "file", max_workers, chunksize=1)
     return pool.collect_songs(results, errors)

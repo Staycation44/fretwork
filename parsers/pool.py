@@ -17,6 +17,7 @@ Warnings ride along inside each note stream and are moved into errors here
 import concurrent.futures as cf
 import contextlib
 import os
+import threading
 
 import tqdm
 
@@ -54,23 +55,50 @@ def current():
     return _SHARED[0] if _SHARED is not None else None
 
 # worker(item) -> (result, error)
-def run_parallel(worker, items, desc, unit, max_workers=None):
+# chunksize: items per task; None picks one from the item count (at most MAX_CHUNK),
+# 1 for items of very different sizes (packages)
+def run_parallel(worker, items, desc, unit, max_workers=None, chunksize=None):
     items = list(items)
     if not items:
         return
     if _SHARED is not None:
         pool, workers = _SHARED
-        yield from _mapped(pool, worker, items, workers, desc, unit)
+        yield from _mapped(pool, worker, items, workers, desc, unit, chunksize)
         return
     workers = resolve_workers(max_workers)
     with cf.ProcessPoolExecutor(max_workers=workers) as pool:
-        yield from _mapped(pool, worker, items, workers, desc, unit)
+        yield from _mapped(pool, worker, items, workers, desc, unit, chunksize)
 
 
-def _mapped(pool, worker, items, workers, desc, unit):
-    chunksize = max(1, len(items) // (workers * 4))
-    results = pool.map(worker, items, chunksize=chunksize)
-    yield from tqdm.tqdm(results, total=len(items), desc=desc, unit=unit)
+# items go out in chunks of at most this many, so the bar moves as work finishes, not only when a big chunk does
+MAX_CHUNK = 16
+
+# a chunk of items in one task (fewer round trips for many small files)
+def _run_chunk(worker, chunk):
+    return [worker(item) for item in chunk]
+
+# results come back in the items' order
+# so one slow item (a CON with hundreds of songs) holds back the results after it but not the bar
+def _mapped(pool, worker, items, workers, desc, unit, chunksize=None):
+    if chunksize is None:
+        chunksize = max(1, min(len(items) // (workers * 4), MAX_CHUNK))
+    chunks = [items[i:i + chunksize] for i in range(0, len(items), chunksize)]
+    lock = threading.Lock()
+    with tqdm.tqdm(total=len(items), desc=desc, unit=unit) as bar:
+        def done(future, n):
+            with lock:
+                bar.update(n)
+        futures = []
+        try:
+            for chunk in chunks:
+                future = pool.submit(_run_chunk, worker, chunk)
+                future.add_done_callback(lambda f, n=len(chunk): done(f, n))
+                futures.append(future)
+            for future in futures:
+                yield from future.result()
+        finally:
+            for future in futures:
+                future.cancel()
 
 # mid/chart results: result is one note stream
 def collect_streams(results, errors=None):
