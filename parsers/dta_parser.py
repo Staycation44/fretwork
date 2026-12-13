@@ -200,6 +200,7 @@ def _song_meta(song_entry, song_path, locale_author=None):
         meta_row['Release'] = ini_parser.DETAG.sub("", origin).strip()
     if charter and charter.strip().lower() in OFFICIAL_AUTHORS:
         meta_row['Official'] = True
+    meta_row['SongId'] = dta.song_key(song_entry)
     return meta_row
 
 
