@@ -34,8 +34,9 @@ HEADER = "Library"
 # OPTIONAL - more path options, {"header": "path"}
 # Same choices as LIBRARY_PATH, or a list of folders
 # save other library here and run using --header NAME to run one, or --header NAME1 NAME2 NAME3 to run several
-# py -m build --header NAME
-# py -m analyze --header NAME1 NAME2 NAME3
+# python -m build --header NAME
+# python -m analyze --header NAME1 NAME2 NAME3
+# python -m render CODE --header NAME
 MORE_LIBRARIES = {
     # "Games":    "games",
     # "Pack2026": r"C:\Downloads\Pack 2026",
