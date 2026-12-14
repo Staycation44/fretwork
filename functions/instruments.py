@@ -203,12 +203,16 @@ SheetProfile = namedtuple('SheetProfile', [
     'sort_col',      # column the sheet is sorted by, descending
 ])
 
+# Key columns (functions/keys.py): always written and always hidden
+KEY_COLS = ['md5', 'md5_alt', 'sha1', 'sha1_alt', 'rb_song_id', 'copy_keys', 'games']
+
 # 5 fret (Guitar/Bass/Keys)
 FRET_COLUMN_ORDER = [
     'Code', 'Song Title', 'Artist', 'Level', 'Type', 'Charter', 'Release', 'Official',
     'NoteCount', 'DurationS', 'Difficulty', 'D', 'RemapDiff', 'CalcTier',
     'pNPS', 'aNPS', 'medNPS', 'stdNPS', 'pVPS', 'aVPS', 'medVPS', 'stdVPS',
     'N', 'V', 'CoV', 'STAM',
+    *KEY_COLS,
 ]
 FRET_HIDDEN_COLS = ['pNPS', 'aNPS', 'medNPS', 'stdNPS',
                      'pVPS', 'aVPS', 'medVPS', 'stdVPS',
@@ -245,6 +249,7 @@ DRUM_COLUMN_ORDER = [
     'Code', 'Song Title', 'Artist', 'Level', 'Type', 'Charter', 'Release', 'Official',
     'NoteCount_1x', 'NoteCount_2x', 'DurationS', 'Difficulty', 'D_1x', 'D_2x', 'RemapDiff', 'CalcTier',
     *DRUM_DIAG_COLS,
+    *KEY_COLS,
 ]
 DRUM_FLOAT_COLS = {*DRUM_DIAG_COLS, 'D_1x', 'D_2x'}
 DRUM_HIDDEN_COLS = list(DRUM_DIAG_COLS)
@@ -269,6 +274,7 @@ VOCAL_COLUMN_ORDER = [
     'NoteCount', 'DurationS', 'Difficulty', 'D', 'RemapDiff', 'CalcTier',
     *VOCAL_DIAG_COLS,
     *HARMONY_DIAG_COLS,
+    *KEY_COLS,
 ]
 VOCAL_HIDDEN_COLS = [*VOCAL_DIAG_COLS, *HARMONY_DIAG_COLS]
 VOCAL_FLOAT_COLS = {*VOCAL_DIAG_COLS, *HARMONY_DIAG_COLS, 'D'} - {'Pitches', 'maxPitch'}

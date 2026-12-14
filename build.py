@@ -202,6 +202,13 @@ def build_note_index(scan, errors):
     note_index.update(mid_streams)  # never overlaps, charts next to a parsed midi are skipped above
     return note_index
 
+# the cached metadata: META_KEYS + Difficulty, and a RB SongId when it has one
+def _meta(row):
+    meta = {k: row[k] for k in META_KEYS} | {'Difficulty': row['Difficulty']}
+    if row.get('SongId') is not None:
+        meta['SongId'] = row['SongId']
+    return meta
+
 
 # -----------
 # duplicates
@@ -333,7 +340,7 @@ def _build_cache(roots, header=None, source=None, out_dir=None, notes=()):
 
         songs[song_path] = {
             'song_path': song_path,
-            'meta': {k: ini_row[k] for k in META_KEYS} | {'Difficulty': ini_row['Difficulty']},
+            'meta': _meta(ini_row),
             'source_format': stream['source_format'],
             'instruments': stream['instruments'],
             # drum roll lanes

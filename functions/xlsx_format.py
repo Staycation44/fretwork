@@ -7,6 +7,7 @@ Formatting:
     - Green<yellow<red color scale on the sheet's difficulty column(s)
     - Level (Easy/Medium/Hard/Expert) gets a fixed categorical fill
     - Raw diagnostic/formula-component columns are only present with EXTRA_METRICS = True
+    - Key columns (hashes, RB3 song id, copies, games) are always present, hidden and unstyled
 
 Per-sheet-group formatting:
 fret sheets (Guitar/Bass/Keys), Drums, Vocals and Band each have their own column set (instruments.SHEET_PROFILES)
@@ -110,6 +111,7 @@ def style_sheet(ws, df, sheet_name):
     float_cols = profile.float_cols
     scaled_set = set(profile.scaled_cols)
     hidden_cols = profile.hidden_cols
+    key_cols = set(instruments.KEY_COLS)
     wb = ws.parent
 
     blank_style = _named_style(wb, 'FW_Blank', font=BODY_FONT, border=THIN_BORDER, fill=WHITE_FILL)
@@ -128,7 +130,11 @@ def style_sheet(ws, df, sheet_name):
     ws.row_dimensions[1].height = 20
 
     # style the header + every column's body in one pass, then add the color scale
+    # key columns are hidden, so their body cells keep the default style
     for c, col_name in enumerate(columns, start=1):
+        if col_name in key_cols:
+            ws.cell(row=1, column=c).style = header_style
+            continue
         is_scaled = col_name in scaled_set
         is_float = col_name in float_cols
         is_blank_checked = col_name in BLANK_PREDICATES
@@ -166,6 +172,9 @@ def style_sheet(ws, df, sheet_name):
 
     # auto-fit column widths, hiding the raw NPS/VPS/formula columns
     for i, col_name in enumerate(columns, start=1):
+        if col_name in key_cols:
+            ws.column_dimensions[get_column_letter(i)].hidden = True
+            continue
         lengths = df[col_name].apply(lambda v: 0 if pd.isna(v) else len(str(v)))
         longest = max(lengths.max(), len(col_name))
         ws.column_dimensions[get_column_letter(i)].width = min(max(longest + 2, 6), 40)

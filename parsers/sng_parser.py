@@ -137,8 +137,9 @@ def _read_sng(path):
 
 
 # MD5 + 'sha1:'-prefixed SHA-1 of each notes file in the container (the SHA-1 is the duplicate key)
-def _checksums(files):
-    checksums = {}
+def _checksums(path, files):
+    with open(path, 'rb') as f:
+        checksums = {'sng': hashlib.file_digest(f, 'md5').hexdigest()}
     for name in ('notes.mid', 'notes.chart'):
         if name in files:
             checksums[name] = hashlib.md5(files[name]).hexdigest()
@@ -203,7 +204,7 @@ def sng_song(path):
         warnings.extend(note_stream.pop('warnings', []))
 
     note_stream['warnings'] = warnings
-    note_stream['checksums'] = _checksums(files)
+    note_stream['checksums'] = _checksums(path, files)
     return meta_row, note_stream
 
 

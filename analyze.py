@@ -48,7 +48,7 @@ import tqdm
 
 import config
 from formulas import band_formula, drum_density, drum_formula, fret_density, fret_formula, vocal_density, vocal_formula
-from functions import anchors, cache as cache_mod, ini_updater, instruments, libraries, timestamp, xlsx_format
+from functions import anchors, cache as cache_mod, ini_updater, instruments, keys, libraries, timestamp, xlsx_format
 
 
 #----------------
@@ -457,6 +457,9 @@ def analyze(cache=None, cache_path=None, header=None, out_dir=None, diff_mode=No
         for instrument_key, levels in song.get('instruments', {}).items()
     ]
 
+    # key columns (hashes, RB3 song id, copies, games): once per song, merged into each of its rows
+    song_keys = keys.keys_by_song(cache)
+
     print(f"\nAnalyzing {header} cache")
     for song_path, instrument_key, levels in tqdm.tqdm(
         all_song_instruments, desc="Computing metrics", unit="songs"
@@ -479,6 +482,7 @@ def analyze(cache=None, cache_path=None, header=None, out_dir=None, diff_mode=No
             row = build_row(codes_for_instrument.get(level_key), level_key, inst_entry)
             if row is None:
                 continue
+            row.update(song_keys[song_path])
             rows_by_instrument[instrument_key].append(row)
             row_counts[instrument_key][level_key] += 1
 
@@ -567,6 +571,10 @@ def _write_workbook(xlsx_out, sheet_rows, total_rows, frames):
                 # EXTRA_METRICS = False drops the hidden diagnostic columns
                 column_order = _column_order_for(sheet_name)
                 df = df.reindex(columns=column_order)
+
+                # RB3 song ids as whole numbers, not floats (blanks stay blank) - Band has no key columns
+                if 'rb_song_id' in df:
+                    df['rb_song_id'] = pd.to_numeric(df['rb_song_id'], errors='coerce').astype('Int64')
 
                 # rounding reads the same per-sheet float-column (X.XX formatting)
                 float_cols = [c for c in df.columns if c in profile.float_cols or c == profile.sort_col]

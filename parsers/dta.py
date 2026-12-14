@@ -217,6 +217,43 @@ def difficulties_from_rank(song_entry):
         diffs[instruments.DIFF_TAGS[instrument_key]] = str(rank_to_tier(RANK_DIFF_MAPS[instrument_key], rank))
     return diffs
 
+# (song_id N) -> N, the key RB3 saves scores under
+def song_id(song_entry):
+    value = find_text(song_entry, 'song_id')
+    if value is None:
+        return None
+    value = str(value).strip()
+    return int(value) if value.isdigit() else None
+
+# the key for a save's scores: the numeric (song_id N)
+# a custom with a text song_id uses RB3Enhanced's number (ported from D Level)
+def song_key(song_entry):
+    number = song_id(song_entry)
+    if number is not None:
+        return number
+    text = find_text(song_entry, 'song_id')
+    return rb3e_song_id(str(text).strip()) if text is not None and str(text).strip() else None
+
+# RB3Enhanced's id for a song_id that isn't a number
+# (SongHooks.c CorrectSongID: non-standard CRC-32, mod 9999999, + 2130000000)
+def _rb3e_crc_table():
+    out = []
+    for i in range(256):
+        r = i
+        for _ in range(8):
+            r = (0 if r & 1 else 0xEDB88320) ^ (r >> 1)
+        out.append(r ^ 0xFF000000)
+    return out
+
+
+_RB3E_CRC = _rb3e_crc_table()
+
+
+def rb3e_song_id(text):
+    crc = 0
+    for b in str(text).encode('latin1', errors='replace'):
+        crc = _RB3E_CRC[(crc ^ b) & 0xFF] ^ (crc >> 8)
+    return crc % 9999999 + 2130000000
 
 # song entry -> ini-style pairs: rank-based diff_* tags + decoded name/artist where present
 def song_pairs(song_entry):
