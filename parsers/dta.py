@@ -12,6 +12,10 @@ Everything parses into nested Python lists; quoted strings and bare symbols both
 
 Song metadata shared by both: song_pairs() turns an entry's block into the same ini-style {key: value} pairs song.ini gives
 
+CHARTER: (author ...), per YARG - official songs mostly have none and stay 'unk'
+
+RELEASE: game_origin used as song.ini's icon when present
+
 DIFFICULTY: DTA rank values are RB3's own internal difficulty scores
 RANK_DIFF_MAPS (to bring them back into 0-6 range) was checked against a few sources
 
@@ -22,6 +26,7 @@ GH2 songs.dta reference: https://mariteaux.somnolescent.net/modding/guitar-hero/
 """
 
 from functions import instruments
+from parsers import ini_parser
 
 OPENERS = '({['
 CLOSERS = ')}]'
@@ -255,11 +260,50 @@ def rb3e_song_id(text):
         crc = _RB3E_CRC[(crc ^ b) & 0xFF] ^ (crc >> 8)
     return crc % 9999999 + 2130000000
 
-# song entry -> ini-style pairs: rank-based diff_* tags + decoded name/artist where present
+# game_origin -> source id
+ORIGIN_ALIASES = {'acdc': 'rbacdc'}
+UGC_ORIGINS = {'ugc', 'ugc_plus'}
+RBN_ICON = 'rbn'
+RBN_ID_PREFIX = 'UGC_'
+
+
+def _origin_words(song_entry):
+    return [word for word in find(song_entry, 'game_origin') or [] if isinstance(word, str)]
+
+
+def custom_source(song_entry):
+    words = _origin_words(song_entry)
+    if len(words) >= 3 and words[0].lower() == '#ifdef' and words[1].upper() == 'CUSTOMSOURCE':
+        return words[2].lower()
+    return None
+
+
+# game_origin -> a source id, or None (Custom)
+def origin_icon(song_entry):
+    words = _origin_words(song_entry)
+    if not words:
+        return None
+    if any(word.startswith('#') for word in words):
+        return custom_source(song_entry)
+    origin = words[0].strip().lower()
+    if origin == 'customs':
+        return None
+    ugc_flag = str(find_value(song_entry, 'ugc', '')).strip().lower() in ('1', 'true')
+    if origin in UGC_ORIGINS or (origin == 'rb2' and ugc_flag):
+        return RBN_ICON if str(song_entry[0]).upper().startswith(RBN_ID_PREFIX) else None
+    if origin in ini_parser.release_sources():
+        return origin
+    return ORIGIN_ALIASES.get(origin, origin.replace('_', ''))
+
+
+# song entry -> ini-style pairs
 def song_pairs(song_entry):
     pairs = difficulties_from_rank(song_entry)
-    for key in ('name', 'artist'):
-        value = decode_string(song_entry, find_text(song_entry, key))
+    for dta_key, ini_key in (('name', 'name'), ('artist', 'artist'), ('author', 'charter')):
+        value = decode_string(song_entry, find_text(song_entry, dta_key))
         if value:
-            pairs[key] = value
+            pairs[ini_key] = value
+    icon = origin_icon(song_entry)
+    if icon:
+        pairs['icon'] = icon
     return pairs

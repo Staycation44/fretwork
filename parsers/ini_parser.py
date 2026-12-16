@@ -20,33 +20,39 @@ from parsers import pool, text_decode
 BASE_DIR = pathlib.Path(__file__).resolve().parent.parent
 SOURCES_DIR = BASE_DIR / "sources"
 
+# an id in multiple lists picks the first one
 SOURCE_FILES = [
-    ("gh.txt", True),          # Guitar Hero officials
-    ("rb.txt", True),          # Rock Band officials
-    ("sources.txt", False),    # Clone Hero community icons list
+    ("gh.txt", True),           # Guitar Hero officials
+    ("rb.txt", True),           # Rock Band officials
+    ("sources.txt", False),     # Clone Hero community icons list
+    ("opensource.txt", False),  # YARG OpenSource
+    ("rb3dx.txt", False),       # RB3DX sources
 ]
 
 _RELEASE_SOURCES = None
 
-def load_sources(path):
+
+def load_sources(path, official):
     table = {}
     with open(path, encoding='utf-8', errors='replace') as data:
         for line in data:
             line = line.strip()
-            if ' = ' in line:
-                key, value = line.split(' = ', 1)
-                table[key] = value
+            if line.lower() in ('[official]', '[custom]'):
+                official = line.lower() == '[official]'
+            elif '=' in line:
+                key, value = line.split('=', 1)
+                table.setdefault(key.strip().lower(), (value.strip(), official))
     return table
 
 
 def release_sources():
     global _RELEASE_SOURCES
     if _RELEASE_SOURCES is None:
-        _RELEASE_SOURCES = []
+        _RELEASE_SOURCES = {}
         for filename, is_official in SOURCE_FILES:
             path = SOURCES_DIR / filename
             if path.exists():
-                _RELEASE_SOURCES.append((load_sources(path), is_official))
+                _RELEASE_SOURCES = {**load_sources(path, is_official), **_RELEASE_SOURCES}
             else:
                 print(f"  [warn] source table missing, Release will be incomplete: {path}")
     return _RELEASE_SOURCES
@@ -95,12 +101,7 @@ def ini_metadata_from_pairs(ini, song_path):
     }
 
     # determine source and mark as official or not
-    release, official = "Custom", False
-    for source_dict, is_official in release_sources():
-        if icon in source_dict:
-            release = source_dict[icon]
-            official = is_official
-            break
+    release, official = release_sources().get(icon.strip().lower(), ("Custom", False))
 
     return {
         'SongPath': song_path,

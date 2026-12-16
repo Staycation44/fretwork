@@ -29,10 +29,9 @@ That chart becomes its own song entry, so no chart from either file is ever drop
 
 METADATA:
     Name/Artist  - (name ...) / (artist ...); GH2 customs nest a {do {set $var ...}} block inside artist, skipped here
-    Charter      - GH2 customs' {set $author ...} where present, else the pack's locale author table, else 'unk'
-    Release      - GH2 customs' {set $songorigin ...} where present else Custom
-    Official     - True only when the author is exactly one official studio (OFFICIAL_AUTHORS) else FALSE
-                   ("Harmonix, mariteaux" is a DX-modified chart, so it isn't Official)
+    Charter      - GH2 customs' {set $author ...} where present, else the pack's locale author table, else (author ...), else 'unk'
+    Release      - GH2 customs' {set $songorigin ...} where present, else game_origin's source (dta.origin_icon), else Custom
+    Official     - with a GH2 author ($author / locale table): True only when it's exactly one official studio (OFFICIAL_AUTHORS)
     Difficulty   - RB-style (rank ...) blocks map via dta.RANK_DIFF_MAPS, same as rb3con / GH2 packs have none so they stay blank
 
 AUTHORS: GH2DX convention keeps authors in locale_authors.dta
@@ -198,8 +197,10 @@ def _song_meta(song_entry, song_path, locale_author=None):
     origin = dta.decode_string(song_entry, variables.get('songorigin'))
     if origin and origin.strip():
         meta_row['Release'] = ini_parser.DETAG.sub("", origin).strip()
-    if charter and charter.strip().lower() in OFFICIAL_AUTHORS:
-        meta_row['Official'] = True
+    if dta.custom_source(song_entry):
+        meta_row['Official'] = False
+    elif charter and charter.strip():
+        meta_row['Official'] = charter.strip().lower() in OFFICIAL_AUTHORS
     meta_row['SongId'] = dta.song_key(song_entry)
     return meta_row
 
