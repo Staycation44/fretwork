@@ -239,6 +239,8 @@ def _rb3con_song(stfs, song_id, song_entry, folder_path, mid_name=None):
     song_path = f"{stfs.path}::{song_id}"
 
     meta_row = ini_parser.ini_metadata_from_pairs(dta.song_pairs(song_entry), song_path)
+    if dta.custom_source(song_entry):
+        meta_row['Official'] = False
     meta_row['SongId'] = dta.song_key(song_entry)
 
     in_folder = [(path, e) for path, e in stfs.paths.items()
